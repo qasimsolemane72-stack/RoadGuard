@@ -1,0 +1,30 @@
+{
+  "name": "roadguard-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RoadGuard backend API — reports, fleet, work orders, notifications, analytics, auth, real-time updates.",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "seed:reset": "node reset.js",
+    "test": "node --test test/**/*.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.7.5",
+    "firebase-admin": "^12.6.0",
+    "form-data": "^4.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "multer": "^2.0.0",
+    "nanoid": "^5.0.7",
+    "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2"
+  }
+}

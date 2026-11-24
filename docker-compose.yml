@@ -1,0 +1,168 @@
+services:
+  # ----------------------------------------------------------------------------
+  # Gateway Backend API
+  # ----------------------------------------------------------------------------
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-gateway
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - NODE_ENV=production
+      - CORS_ORIGIN=http://localhost:5173,http://localhost:80,http://localhost
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-roadguard123}
+      - JWT_SECRET=${JWT_SECRET:-roadguard-production-jwt-secret-min-32-chars}
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+      - FIREBASE_CLIENT_EMAIL=${FIREBASE_CLIENT_EMAIL:-}
+      - FIREBASE_PRIVATE_KEY=${FIREBASE_PRIVATE_KEY:-}
+      - GOOGLE_APPLICATION_CREDENTIALS=${GOOGLE_APPLICATION_CREDENTIALS:-}
+      - NODE_BALLYGUNGE_URL=http://node-ballygunge:4101
+      - NODE_SALT_LAKE_URL=http://node-salt-lake:4102
+      - NODE_SHIBPUR_URL=http://node-shibpur:4103
+      - NODE_KOLKATA_URL=http://node-kolkata:4201
+      - NODE_HOWRAH_URL=http://node-howrah:4202
+      - NODE_WEST_BENGAL_URL=http://node-west-bengal:4301
+    volumes:
+      - uploads_data:/app/uploads
+    networks:
+      - roadguard-network
+
+  # ----------------------------------------------------------------------------
+  # Frontend Web Client (Nginx SPA + Reverse Proxy)
+  # ----------------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: roadguard-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "5173:80"
+    depends_on:
+      - gateway
+    networks:
+      - roadguard-network
+
+  # ----------------------------------------------------------------------------
+  # Decentralized Regional Mesh Nodes (--profile decentralized)
+  # ----------------------------------------------------------------------------
+  node-ballygunge:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-ballygunge
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4101:4101"
+    environment:
+      - LEVEL=locality
+      - REGION=Ballygunge
+      - PORT=4101
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+  node-salt-lake:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-salt-lake
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4102:4102"
+    environment:
+      - LEVEL=locality
+      - REGION=Salt Lake
+      - PORT=4102
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+  node-shibpur:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-shibpur
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4103:4103"
+    environment:
+      - LEVEL=locality
+      - REGION=Shibpur
+      - PORT=4103
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+  node-kolkata:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-kolkata
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4201:4201"
+    environment:
+      - LEVEL=city
+      - REGION=Kolkata
+      - PORT=4201
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+  node-howrah:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-howrah
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4202:4202"
+    environment:
+      - LEVEL=city
+      - REGION=Howrah
+      - PORT=4202
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+  node-west-bengal:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: roadguard-node-west-bengal
+    profiles: ["decentralized"]
+    command: ["node", "nodes/regionalServer.js"]
+    restart: unless-stopped
+    ports:
+      - "4301:4301"
+    environment:
+      - LEVEL=state
+      - REGION=West Bengal
+      - PORT=4301
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
+    networks:
+      - roadguard-network
+
+volumes:
+  uploads_data:
+
+networks:
+  roadguard-network:
+    driver: bridge
