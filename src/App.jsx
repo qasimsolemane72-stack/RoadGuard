@@ -14,10 +14,12 @@ import Analytics from './pages/Analytics';
 import Topology from './pages/Topology';
 import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
+import DigitalTwin from './pages/DigitalTwin';
 
 const PAGES = {
   dashboard: Dashboard,
   map: LiveMap,
+  digitaltwin: DigitalTwin,
   reports: Reports,
   fleet: Fleet,
   workorders: WorkOrders,

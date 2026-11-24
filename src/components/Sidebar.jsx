@@ -3,6 +3,7 @@ import { useStore } from '../state/StoreContext';
 const NAV_ITEMS = [
   { id: 'dashboard', icon: '⌂', label: 'Dashboard' },
   { id: 'map', icon: '⌖', label: 'Live Map' },
+  { id: 'digitaltwin', icon: '⚡', label: 'Digital Twin (V2I)' },
   { id: 'reports', icon: '▣', label: 'Road Damage Reports' },
   { id: 'fleet', icon: '▰', label: 'Fleet Monitoring' },
   { id: 'workorders', icon: '☷', label: 'Work Orders' },
