@@ -20,7 +20,7 @@
 
 import FormData from 'form-data';
 
-const API_BASE = process.env.API_BASE || 'http://localhost:4000/api';
+const API_BASE = process.env.API_BASE || 'http://localhost:5001/api';
 const TICK_MS = Number(process.env.SIM_TICK_MS || 4000);
 const BUMP_PROBABILITY = Number(process.env.SIM_BUMP_PROB || 0.15); // per vehicle per tick
 

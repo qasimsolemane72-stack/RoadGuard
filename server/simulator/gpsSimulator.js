@@ -5,7 +5,7 @@
  */
 import 'dotenv/config';
 
-const API_BASE = (process.env.API_BASE || 'http://localhost:4000/api').replace(/\/$/, '');
+const API_BASE = (process.env.API_BASE || 'http://localhost:5001/api').replace(/\/$/, '');
 const GPS_KEY = process.env.GPS_INGEST_KEY;
 const TICK_MS = Math.max(2000, Number(process.env.GPS_SIM_TICK_MS || 5000));
 if (!GPS_KEY) {
