@@ -15,6 +15,7 @@
     "test:frontend": "vitest run",
     "test:backend": "npm --prefix server test",
     "test:all": "npm run test:backend && npm run test:frontend",
+    "demo": "bash scripts/demo_walkthrough.sh",
     "preview": "vite preview",
     "gps:simulator": "node server/simulator/gpsSimulator.js"
   },
