@@ -1,16 +1,16 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-const BACKEND = process.env.VITE_BACKEND_URL || 'http://localhost:4000';
+const BACKEND = process.env.VITE_BACKEND_URL || 'http://127.0.0.1:5001';
 
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
     proxy: {
-      '/api': BACKEND,
-      '/uploads': BACKEND,
-      '/socket.io': { target: BACKEND, ws: true },
+      '/api': { target: BACKEND, changeOrigin: true },
+      '/uploads': { target: BACKEND, changeOrigin: true },
+      '/socket.io': { target: BACKEND, ws: true, changeOrigin: true },
     },
   },
   test: {
