@@ -162,6 +162,7 @@ export function StoreProvider({ children }) {
   useEffect(() => {
     function onConnect() { dispatch({ type: 'SET_CONNECTED', value: true }); }
     function onDisconnect() { dispatch({ type: 'SET_CONNECTED', value: false }); }
+    function onSystemOnline() { dispatch({ type: 'SET_CONNECTED', value: true }); }
     function onReportCreated(report) { dispatch({ type: 'REPORT_CREATED', report }); }
     function onReportUpdated(report) { dispatch({ type: 'REPORT_UPDATED', report }); }
     function onReportDeleted({ id }) { dispatch({ type: 'REPORT_DELETED', id }); }
@@ -172,8 +173,16 @@ export function StoreProvider({ children }) {
     function onWorkflowUpdated(workflow) { dispatch({ type: 'WORKFLOW_REPLACED', workflow }); }
     function onSettingsUpdated(settings) { dispatch({ type: 'SETTINGS_REPLACED', settings }); }
 
+    // If socket already connected before StoreProvider mounted, synchronize state immediately
+    if (socket.connected) {
+      dispatch({ type: 'SET_CONNECTED', value: true });
+    } else {
+      socket.connect();
+    }
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('system:online', onSystemOnline);
     socket.on('report:created', onReportCreated);
     socket.on('report:updated', onReportUpdated);
     socket.on('report:deleted', onReportDeleted);
@@ -187,6 +196,7 @@ export function StoreProvider({ children }) {
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('system:online', onSystemOnline);
       socket.off('report:created', onReportCreated);
       socket.off('report:updated', onReportUpdated);
       socket.off('report:deleted', onReportDeleted);
