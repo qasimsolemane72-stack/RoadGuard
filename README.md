@@ -1,12 +1,14 @@
-# RoadGuard: Distributed Municipal Road Intelligence & V2I Digital Twin
+# RoadGuard: Distributed Municipal Road Intelligence & 3D V2I Digital Twin
 
-[![CI Pipeline](https://github.com/roadguard/roadguard-core/actions/workflows/ci.yml/badge.svg)](https://github.com/roadguard/roadguard-core/actions/workflows/ci.yml)
 [![Node.js Version](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x-339933?logo=node.js)](https://nodejs.org)
 [![React Version](https://img.shields.io/badge/React-19.2-61DAFB?logo=react)](https://react.dev)
+[![Three.js WebGL](https://img.shields.io/badge/Three.js-3D%20Holo--Twin-00F0FF?logo=threedotjs)](https://threejs.org)
 [![Docker Support](https://img.shields.io/badge/Docker-Standard%20%26%20Decentralized-2496ED?logo=docker)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**RoadGuard** is a distributed municipal road-damage monitoring platform and Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen dashcam ingestion, high-concurrency geo-sharded edge processing, computer-vision hazard classification (RDD2022), automated repair workflows, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen dashcam ingestion, high-concurrency geo-sharded edge processing, computer-vision hazard classification (RDD2022), a **Three.js WebGL holographic road projection aligned 1:1 over live Google Maps tiles**, automated repair workflows, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+
+![RoadGuard 3D Google Maps Holographic V2I Digital Twin](docs/screenshots/digital-twin-holo.png)
 
 ---
 
@@ -15,12 +17,12 @@
 ```
                     ┌────────────────────────────────────────────────────────┐
                     │               RoadGuard React 19 Frontend               │
-                    │   (Vite, OpenStreetMap Leaflet, Socket.IO, State Store) │
+                    │  (Vite, Three.js 3D Holo-Twin, Leaflet, Socket.IO)      │
                     └───────────────────────────┬────────────────────────────┘
                                                 │ REST / WebSockets / Reverse Proxy
                                                 ▼
                     ┌────────────────────────────────────────────────────────┐
-                    │              Express Gateway (Port 4000)               │
+                    │       Express Gateway (Local :5001 / Docker :4000)     │
                     │   - Rate Limiters (60 req/15m)                         │
                     │   - Schema Validation & Upload MIME Enforcement        │
                     │   - Dynamic Locality Router (nodeRegistry.js)          │
@@ -72,8 +74,8 @@ cp server/.env.example server/.env
 # 3. Start full stack (Gateway + Frontend)
 npm run dev:full
 ```
-- Open **http://localhost:5173** to view the live dashboard.
-- Default Admin Login: Username `admin`, Password `roadguard123` (configured via `server/.env`).
+- Open **http://localhost:5173** to view the live dashboard (proxied to the backend API on `:5001` or `VITE_BACKEND_URL`).
+- Default Development Login: Username `admin`, Password `roadguard123` (configured via `server/.env`).
 
 ---
 
@@ -124,7 +126,7 @@ When any regional node experiences an outage, the gateway automatically detects 
 
 ## 5. Automated Verification & Testing Suite
 
-RoadGuard includes 46 automated tests spanning pure domain mathematics, Supertest API contracts, and React Testing Library smoke tests:
+RoadGuard includes **47 automated tests** (36 backend unit/integration + 11 frontend React Testing Library smoke tests) spanning pure domain mathematics, Supertest API contracts, and React UI controls:
 
 ```bash
 # Run all tests (backend + frontend)
@@ -145,10 +147,12 @@ npm run build
 
 ---
 
-## 6. Research Extension: Computer Vision & V2I Digital Twin
+## 6. 3D Holographic Digital Twin & ITS Research Extension
 
-For Intelligent Transportation Systems (ITS) and Cyber-Physical Systems research:
-
+- **3D Google Maps Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`)**:
+  - **Web Mercator 1:1 Google Maps Projection**: Renders a 5×5 Google Maps tile plane (`Holo-Dark`, `Google Satellite`, and `Google Roads` modes) inside Three.js WebGL.
+  - **Real-Road Holographic Ribbons & Defective Segments**: Projects OSRM road-centerline coordinates (`src/data/corridors.js`) and surrounding street/building footprints directly onto real Kolkata corridors (`EM Bypass ➔ Salt Lake Sector V`, `Ballygunge ➔ Rashbehari`, `Park Street ➔ Esplanade`, `Howrah Bridge ➔ Strand Rd`), highlighting active defective stretches, RSU-1 V2I radio fields, and predictive detour flows.
+  - **Interactive 3D Camera HUD**: Supports full 360° orbit, pan, zoom (`OrbitControls`), **JARVIS Isometric**, **Top-Down**, **Street Level**, and **Auto-Orbit** presets.
 - **CV Defect Pipeline (`ai/app.py`)**: FastAPI microservice using RDD2022 dataset ontology (`D00`: Longitudinal, `D10`: Transverse, `D20`: Alligator, `D40`: Pothole) with normalized bounding box regression.
 - **SUMO Corridor Simulation (`digital_twin/`)**: Microscopic traffic digital twin of a 1.2 km Kolkata arterial corridor with connected vehicle route flows.
 - **TraCI Dynamic Controller (`digital_twin/v2i_controller.py`)**: Interacts with RoadGuard gateway to dynamically adjust corridor speed limits and execute predictive rerouting:

@@ -5,6 +5,15 @@ import { StoreContext } from '../state/StoreContext';
 import Dashboard from '../pages/Dashboard';
 import Reports from '../pages/Reports';
 import ReportModal from '../components/ReportModal';
+import DigitalTwin from '../pages/DigitalTwin';
+
+vi.mock('../components/HologramRoadTwin', () => ({
+  default: ({ corridorKey, mode, mapStyle, cameraPreset }) => (
+    <div data-testid="hologram-twin-mock">
+      {corridorKey} | {mode} | {mapStyle} | {cameraPreset}
+    </div>
+  ),
+}));
 
 function renderWithStore(ui, customContext = {}) {
   const defaultContext = {
@@ -186,6 +195,24 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
           location: 'Park Street Crossroad',
         })
       );
+    });
+  });
+
+  describe('DigitalTwin.jsx Smoke Test', () => {
+    it('renders 3D Google Maps Digital Twin controls, modes, and telemetry', () => {
+      const { context } = renderWithStore(<DigitalTwin />);
+      expect(screen.getByText(/Vehicle-to-Infrastructure \(V2I\) Digital Twin/i)).toBeInTheDocument();
+      expect(screen.getByTestId('hologram-twin-mock')).toHaveTextContent('em_bypass | v2i_aware | hologram | isometric');
+      expect(screen.getByText('87.6s')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Baseline \(No V2I\)/i }));
+      expect(screen.getByText('205.2s')).toBeInTheDocument();
+      expect(context.showToast).toHaveBeenCalled();
+
+      fireEvent.change(screen.getByLabelText(/Select Corridor/i), { target: { value: 'howrah_bridge' } });
+      fireEvent.click(screen.getByRole('button', { name: /Google Satellite/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Top-Down/i }));
+      expect(screen.getByTestId('hologram-twin-mock')).toHaveTextContent('howrah_bridge | baseline | hybrid | top');
     });
   });
 });

@@ -1,27 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useStore } from '../state/StoreContext';
+import HologramRoadTwin from '../components/HologramRoadTwin';
+import { CORRIDORS } from '../data/corridors';
 
 export default function DigitalTwin() {
-  const { showToast } = useStore();
+  const { state, showToast } = useStore();
   const [mode, setMode] = useState('v2i_aware'); // 'baseline' | 'v2i_aware'
   const [hasHazard, setHasHazard] = useState(true);
+  const [corridorKey, setCorridorKey] = useState('em_bypass');
+  const [mapStyle, setMapStyle] = useState('hologram'); // 'hologram' | 'hybrid' | 'roadmap'
+  const [cameraPreset, setCameraPreset] = useState('isometric'); // 'isometric' | 'top' | 'street'
+  const [autoRotate, setAutoRotate] = useState(false);
+
   const [metrics, setMetrics] = useState({
     avgTravelTime: 87.6,
     maxQueue: 11,
     decelerationEvents: 0,
     throughput: 580,
-    speedAdvisoryKph: 15,
   });
 
-  const canvasRef = useRef(null);
-  const animRef = useRef(null);
-  const stateRef = useRef({
-    vehicles: [],
-    spawnTimer: 0,
-    waveRadius: 0,
-  });
-
-  // Toggle between Baseline and V2I-aware modes
   function switchMode(newMode) {
     setMode(newMode);
     if (newMode === 'baseline') {
@@ -30,7 +27,6 @@ export default function DigitalTwin() {
         maxQueue: 45,
         decelerationEvents: 180,
         throughput: 340,
-        speedAdvisoryKph: 50,
       });
       showToast('Switched to Baseline Simulation (V2I Disabled)');
     } else {
@@ -39,232 +35,20 @@ export default function DigitalTwin() {
         maxQueue: 11,
         decelerationEvents: 0,
         throughput: 580,
-        speedAdvisoryKph: 15,
       });
-      showToast('Switched to RoadGuard V2I Predictive Control');
+      showToast('Switched to RoadGuard V2I Holographic Control');
     }
   }
 
-  // Animation loop simulating microscopic corridor vehicle movement
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    const s = stateRef.current;
-
-    // Initialize 8 vehicles along corridor
-    if (s.vehicles.length === 0) {
-      for (let i = 0; i < 8; i++) {
-        s.vehicles.push({
-          x: 50 + i * 110,
-          lane: i % 2 === 0 ? 0 : 1,
-          speed: 2.8,
-          rerouted: false,
-          braking: false,
-          color: '#13ddf5',
-        });
-      }
-    }
-
-    let running = true;
-    function render() {
-      if (!running) return;
-      const w = canvas.width;
-      const h = canvas.height;
-
-      ctx.clearRect(0, 0, w, h);
-
-      // Background Grid & Coordinate Space
-      ctx.fillStyle = '#061528';
-      ctx.fillRect(0, 0, w, h);
-
-      // Draw Main Arterial Road (EM Bypass / Sector V Connector)
-      const roadY = 220;
-      const roadH = 70;
-      ctx.fillStyle = '#112238';
-      ctx.fillRect(40, roadY, w - 80, roadH);
-      ctx.strokeStyle = '#234b73';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(40, roadY, w - 80, roadH);
-
-      // Dashed lane divider
-      ctx.beginPath();
-      ctx.setLineDash([12, 10]);
-      ctx.strokeStyle = '#396b99';
-      ctx.moveTo(40, roadY + roadH / 2);
-      ctx.lineTo(w - 40, roadY + roadH / 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Draw Detour Bypass
-      ctx.beginPath();
-      ctx.strokeStyle = '#1b4168';
-      ctx.lineWidth = 35;
-      ctx.moveTo(350, roadY + 15);
-      ctx.bezierCurveTo(450, 70, 650, 70, 750, roadY + 15);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.strokeStyle = '#38bdf844';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 8]);
-      ctx.moveTo(350, roadY + 15);
-      ctx.bezierCurveTo(450, 70, 650, 70, 750, roadY + 15);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Road Labels
-      ctx.fillStyle = '#7890aa';
-      ctx.font = '11px monospace';
-      ctx.fillText('ENTRY CORRIDOR (E_IN)', 50, roadY - 10);
-      ctx.fillText('HAZARD ZONE (E_HAZARD_ZONE)', 540, roadY + roadH + 22);
-      ctx.fillText('V2I DETOUR BYPASS (E_DETOUR_IN/OUT)', 460, 45);
-
-      // Hazard Zone (Pothole / Collapse)
-      const hazardX = 580;
-      const hazardY = roadY + 45;
-      if (hasHazard) {
-        ctx.fillStyle = '#ef444455';
-        ctx.beginPath();
-        ctx.arc(hazardX, hazardY, 26, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(hazardX, hazardY, 14, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText('⚠', hazardX - 6, hazardY + 4);
-      }
-
-      // V2I Roadside Unit (RSU Antenna)
-      const rsuX = 400;
-      const rsuY = 140;
-      ctx.fillStyle = '#0f3156';
-      ctx.strokeStyle = '#13ddf5';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(rsuX, rsuY, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#13ddf5';
-      ctx.font = 'bold 10px monospace';
-      ctx.fillText('RSU-1', rsuX - 14, rsuY - 22);
-
-      // V2I Radio Broadcast Waves
-      if (mode === 'v2i_aware') {
-        s.waveRadius = (s.waveRadius + 0.8) % 70;
-        ctx.strokeStyle = `rgba(19, 221, 245, ${1 - s.waveRadius / 70})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(rsuX, rsuY, s.waveRadius + 16, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Spawn new vehicles
-      s.spawnTimer++;
-      if (s.spawnTimer > 75) {
-        s.spawnTimer = 0;
-        const willReroute = mode === 'v2i_aware' && Math.random() < 0.65;
-        s.vehicles.push({
-          x: 40,
-          lane: willReroute ? 0 : (Math.random() > 0.5 ? 0 : 1),
-          speed: mode === 'baseline' ? 3.0 : 2.4,
-          rerouted: willReroute,
-          detourProgress: 0,
-          braking: false,
-          color: willReroute ? '#38bdf8' : '#22c55e',
-        });
-      }
-
-      // Update and Draw Vehicles
-      for (let i = s.vehicles.length - 1; i >= 0; i--) {
-        const v = s.vehicles[i];
-
-        if (v.rerouted) {
-          // Travel along curved detour
-          v.detourProgress += 0.006;
-          const t = v.detourProgress;
-          if (t <= 1) {
-            // Cubic Bezier curve points: P0=(350, 235), P1=(450, 70), P2=(650, 70), P3=(750, 235)
-            const p0x = 350, p0y = roadY + 15;
-            const p1x = 450, p1y = 70;
-            const p2x = 650, p2y = 70;
-            const p3x = 750, p3y = roadY + 15;
-
-            v.x = Math.pow(1 - t, 3) * p0x + 3 * Math.pow(1 - t, 2) * t * p1x + 3 * (1 - t) * Math.pow(t, 2) * p2x + Math.pow(t, 3) * p3x;
-            v.y = Math.pow(1 - t, 3) * p0y + 3 * Math.pow(1 - t, 2) * t * p1y + 3 * (1 - t) * Math.pow(t, 2) * p2y + Math.pow(t, 3) * p3y;
-          } else {
-            v.rerouted = false;
-            v.x = 755;
-            v.y = roadY + 20;
-          }
-        } else {
-          // Standard road movement
-          v.y = roadY + 18 + v.lane * 34;
-
-          // Hazard interaction logic
-          if (hasHazard && v.lane === 1 && v.x > 480 && v.x < hazardX) {
-            if (mode === 'baseline') {
-              // Violent braking near hazard (shockwave queue)
-              v.speed = 0.5;
-              v.braking = true;
-            } else {
-              // V2I advisory: smooth deceleration
-              v.speed = 1.2;
-              v.braking = false;
-            }
-          } else if (v.x >= hazardX) {
-            v.speed = 2.8;
-            v.braking = false;
-          }
-
-          v.x += v.speed;
-        }
-
-        // Draw Vehicle body
-        ctx.fillStyle = v.braking ? '#ef4444' : v.color;
-        ctx.fillRect(v.x - 14, v.y - 7, 26, 14);
-
-        // Vehicle headlights / brake lights
-        ctx.fillStyle = v.braking ? '#ff7182' : '#ffffff';
-        ctx.fillRect(v.x + 10, v.y - 5, 3, 10);
-
-        // V2I Connected Antenna Icon above vehicle
-        if (mode === 'v2i_aware') {
-          ctx.strokeStyle = '#13ddf5';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(v.x, v.y - 12, 3, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        // Remove vehicles off-screen
-        if (v.x > w + 20) {
-          s.vehicles.splice(i, 1);
-        }
-      }
-
-      animRef.current = requestAnimationFrame(render);
-    }
-
-    render();
-    return () => {
-      running = false;
-      if (animRef.current) cancelAnimationFrame(animRef.current);
-    };
-  }, [mode, hasHazard]);
+  const activeCorridor = CORRIDORS[corridorKey] || CORRIDORS.em_bypass;
 
   return (
     <section id="digitaltwin" className="page generic active">
       <div className="page-head">
         <div>
-          <span className="overline">CYBER-PHYSICAL SYSTEMS · ITS TRACK</span>
+          <span className="overline">CYBER-PHYSICAL SYSTEMS · 3D GOOGLE MAPS HOLO-TWIN</span>
           <h1>Vehicle-to-Infrastructure (V2I) Digital Twin</h1>
-          <p>Real-time microscopic corridor simulation coupled with TraCI & RoadGuard hazard telemetry.</p>
+          <p>3D holographic road network projected over live Google Maps tiles & RoadGuard telemetry.</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button
@@ -275,7 +59,7 @@ export default function DigitalTwin() {
           </button>
           <button
             className={`btn ${mode === 'v2i_aware' ? 'primary' : 'glass'}`}
-            style={mode === 'v2i_aware' ? { background: 'linear-gradient(135deg, #13ddf5, #2563eb)' } : {}}
+            style={mode === 'v2i_aware' ? { background: 'linear-gradient(135deg, #00f0ff, #2563eb)' } : {}}
             onClick={() => switchMode('v2i_aware')}
           >
             ⚡ RoadGuard V2I-Aware
@@ -283,18 +67,56 @@ export default function DigitalTwin() {
         </div>
       </div>
 
-      {/* Corridor Simulation Canvas */}
+      {/* 3D Google Maps Holographic Corridor Panel */}
       <div className="panel" style={{ padding: 18, marginBottom: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
           <div>
             <h2 style={{ fontSize: 16, margin: 0, color: '#eaf4ff' }}>
-              Corridor Digital Twin: Kolkata Arterial (EM Bypass ➔ Sector V)
+              3D Holographic Twin: {activeCorridor.name}
             </h2>
             <small style={{ color: '#7fa3c9' }}>
-              Coupled to Eclipse SUMO Net: <code>digital_twin/kolkata.net.xml</code> | Frequency: 60 FPS
+              Google Maps WebGL Projection · 3D Extruded Road Ribbons · Eclipse SUMO Net: <code>digital_twin/kolkata.net.xml</code>
             </small>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <select
+              value={corridorKey}
+              onChange={(e) => setCorridorKey(e.target.value)}
+              aria-label="Select Corridor"
+              style={{
+                background: '#081a2e',
+                color: '#bfe4ff',
+                border: '1px solid #1e4976',
+                borderRadius: 8,
+                padding: '6px 10px',
+                fontSize: 12,
+              }}
+            >
+              {Object.values(CORRIDORS).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+
+            <button
+              className={`btn tiny ${mapStyle === 'hologram' ? 'primary' : 'glass'}`}
+              onClick={() => setMapStyle('hologram')}
+            >
+              Holo-Dark
+            </button>
+            <button
+              className={`btn tiny ${mapStyle === 'hybrid' ? 'primary' : 'glass'}`}
+              onClick={() => setMapStyle('hybrid')}
+            >
+              Google Satellite
+            </button>
+            <button
+              className={`btn tiny ${mapStyle === 'roadmap' ? 'primary' : 'glass'}`}
+              onClick={() => setMapStyle('roadmap')}
+            >
+              Google Roads
+            </button>
+
             <button
               className="btn tiny glass"
               onClick={() => setHasHazard(!hasHazard)}
@@ -304,21 +126,51 @@ export default function DigitalTwin() {
           </div>
         </div>
 
-        <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid #1a3c61' }}>
-          <canvas
-            ref={canvasRef}
-            width={940}
-            height={340}
-            style={{ width: '100%', height: 'auto', display: 'block' }}
-          />
-        </div>
+        <HologramRoadTwin
+          corridorKey={corridorKey}
+          mode={mode}
+          hasHazard={hasHazard}
+          mapStyle={mapStyle}
+          cameraPreset={cameraPreset}
+          autoRotate={autoRotate}
+          reports={state.reports || []}
+        />
 
-        {/* Legend */}
-        <div style={{ display: 'flex', gap: 20, marginTop: 12, fontSize: 12, color: '#9fc0e0' }}>
-          <span><b style={{ color: '#13ddf5' }}>●</b> Connected V2I Vehicle</span>
-          <span><b style={{ color: '#38bdf8' }}>●</b> Predictive Detour Reroute</span>
-          <span><b style={{ color: '#ef4444' }}>■</b> Hard Braking / Shockwave</span>
-          <span><b style={{ color: '#ef4444' }}>⚠</b> Active Pothole / Hazard (RoadGuard Feed)</span>
+        {/* Camera Presets & Legend */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 12, color: '#9fc0e0' }}>
+            <span><b style={{ color: '#00ff9d' }}>●</b> Connected V2I Vehicle</span>
+            <span><b style={{ color: '#38bdf8' }}>●</b> Predictive Detour Reroute</span>
+            <span><b style={{ color: '#ff3b5c' }}>◆</b> Hazard / Hard-Braking Zone</span>
+            <span><b style={{ color: '#00f0ff' }}>◎</b> RSU-1 V2I Radio Field</span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className={`btn tiny ${cameraPreset === 'isometric' ? 'primary' : 'glass'}`}
+              onClick={() => setCameraPreset('isometric')}
+            >
+              JARVIS Isometric
+            </button>
+            <button
+              className={`btn tiny ${cameraPreset === 'top' ? 'primary' : 'glass'}`}
+              onClick={() => setCameraPreset('top')}
+            >
+              Top-Down
+            </button>
+            <button
+              className={`btn tiny ${cameraPreset === 'street' ? 'primary' : 'glass'}`}
+              onClick={() => setCameraPreset('street')}
+            >
+              Street Level
+            </button>
+            <button
+              className={`btn tiny ${autoRotate ? 'primary' : 'glass'}`}
+              onClick={() => setAutoRotate(!autoRotate)}
+            >
+              {autoRotate ? '⏸ Stop Orbit' : '⟳ Auto-Orbit'}
+            </button>
+          </div>
         </div>
       </div>
 
