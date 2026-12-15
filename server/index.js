@@ -24,6 +24,8 @@ import topologyRouter from './routes/topology.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4000;
 const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const ALLOWED_ORIGINS = CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
+const corsOriginOption = ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS.length === 1 ? ALLOWED_ORIGINS[0] : ALLOWED_ORIGINS;
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'roadguard123');
 const JWT_SECRET = process.env.JWT_SECRET || '';
@@ -39,9 +41,9 @@ async function main() {
 
   const app = express();
   const httpServer = createServer(app);
-  const io = new SocketIOServer(httpServer, { cors: { origin: CORS_ORIGIN } });
+  const io = new SocketIOServer(httpServer, { cors: { origin: corsOriginOption } });
 
-  app.use(cors({ origin: CORS_ORIGIN }));
+  app.use(cors({ origin: corsOriginOption }));
   app.use(morgan('dev'));
   app.use(express.json());
   app.use(attachUser);

@@ -75,11 +75,33 @@ cp server/.env.example server/.env
 npm run dev:full
 ```
 - Open **http://localhost:5173** to view the live dashboard (proxied to the backend API on `:5001` or `VITE_BACKEND_URL`).
-- Default Development Login: Username `admin`, Password `roadguard123` (configured via `server/.env`).
+- Click **⚡ 1-Click Demo Access (Judge / Recruiter)** on the sign-in screen, or sign in with Username `admin`, Password `roadguard123` (configured via `server/.env`).
 
 ---
 
-## 3. Containerized Deployment (Docker)
+## 3. Cloud Deployment (Vercel + Railway — Recommended for Live Demo)
+
+RoadGuard ships with ready-to-deploy configs (`vercel.json`, `railway.json`, `render.yaml`) and a **1-Click Demo Access** login so judges and recruiters can evaluate the full live app immediately:
+
+1. **Deploy Backend on [Railway](https://railway.app) (supports persistent Express + Socket.IO WebSockets):**
+   - Connect your GitHub repo (`railway.json` automatically builds `Dockerfile.server` with `/api/health` check).
+   - Set environment variables:
+     - `NODE_ENV=production`
+     - `ENABLE_DEMO_LOGIN=true`
+     - `JWT_SECRET` *(32+ random characters)*
+     - `ADMIN_PASSWORD` *(unique strong password)*
+     - `CORS_ORIGIN=https://<your-app>.vercel.app`
+2. **Deploy Frontend on [Vercel](https://vercel.com) (`vercel.json` pre-configured for Vite SPA):**
+   - Import the same GitHub repo in Vercel.
+   - Set environment variables:
+     - `VITE_BACKEND_URL=https://<your-railway-service>.up.railway.app`
+     - `VITE_API_BASE_URL=https://<your-railway-service>.up.railway.app/api`
+     - `VITE_SOCKET_URL=https://<your-railway-service>.up.railway.app`
+   - Deploy — your live URL boots directly with seeded Kolkata telemetry, Socket.IO sync, and the 3D Google Maps Digital Twin.
+
+---
+
+## 4. Containerized Deployment (Docker)
 
 RoadGuard is containerized with multi-stage Alpine images and Nginx reverse proxying.
 
@@ -107,7 +129,7 @@ Verify live node health directly in the web UI under **Topology** (`/topology`).
 
 ---
 
-## 4. Systems Benchmarks & Latency Profile
+## 5. Systems Benchmarks & Latency Profile
 
 Measured across 100 empirical round-trip iterations under high concurrent load:
 
@@ -124,9 +146,9 @@ When any regional node experiences an outage, the gateway automatically detects 
 
 ---
 
-## 5. Automated Verification & Testing Suite
+## 6. Automated Verification & Testing Suite
 
-RoadGuard includes **47 automated tests** (36 backend unit/integration + 11 frontend React Testing Library smoke tests) spanning pure domain mathematics, Supertest API contracts, and React UI controls:
+RoadGuard includes **49 automated tests** (38 backend unit/integration + 11 frontend React Testing Library smoke tests) spanning pure domain mathematics, Supertest API contracts, and React UI controls:
 
 ```bash
 # Run all tests (backend + frontend)
@@ -147,7 +169,7 @@ npm run build
 
 ---
 
-## 6. 3D Holographic Digital Twin & ITS Research Extension
+## 7. 3D Holographic Digital Twin & ITS Research Extension
 
 - **3D Google Maps Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`)**:
   - **Web Mercator 1:1 Google Maps Projection**: Renders a 5×5 Google Maps tile plane (`Holo-Dark`, `Google Satellite`, and `Google Roads` modes) inside Three.js WebGL.
@@ -164,7 +186,7 @@ Detailed methodology and experimental analysis are available in the [V2I Technic
 
 ---
 
-## 7. Security & Repository Hygiene Checklist
+## 8. Security & Repository Hygiene Checklist
 
 - [x] **Zero Secrets Committed**: `.env` and `*serviceAccount*.json` strictly ignored via `.gitignore`.
 - [x] **Rate Limiting**: Configured on report submissions, mobile telemetry, and auth endpoints.

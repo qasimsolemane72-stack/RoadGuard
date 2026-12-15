@@ -62,21 +62,56 @@ function LoginScreen({ onLogin }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [demoEnabled, setDemoEnabled] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    api.authConfig()
+      .then((cfg) => { if (active && typeof cfg?.demoEnabled === 'boolean') setDemoEnabled(cfg.demoEnabled); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   async function submit(event) {
     event.preventDefault(); setError(''); setBusy(true);
     try { const result = await api.login(username.trim(), password); setAuthToken(result.token); onLogin(result.user); }
     catch (err) { setError(err.message || 'Login failed'); }
     finally { setBusy(false); }
   }
+
+  async function handleDemoLogin() {
+    setError(''); setBusy(true);
+    try {
+      const result = await api.demoLogin();
+      setAuthToken(result.token);
+      onLogin(result.user);
+    } catch (err) {
+      setError(err.message || 'Demo login unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20, background: 'var(--bg, #030b18)' }}>
     <form onSubmit={submit} style={{ width: 'min(420px, 100%)', padding: 28, border: '1px solid #1a5275', borderRadius: 14, background: '#07182d', color: '#eaf4ff' }}>
       <div style={{ color: '#13ddf5', fontWeight: 800, letterSpacing: 2, fontSize: 12 }}>ROADGUARD SECURE ACCESS</div>
-      <h1 style={{ margin: '10px 0' }}>Sign in</h1><p style={{ color: '#7890aa' }}>Sign in with the administrator credentials configured in server/.env.</p>
+      <h1 style={{ margin: '10px 0' }}>Sign in</h1><p style={{ color: '#7890aa' }}>Sign in with administrator credentials, or use 1-Click Demo Access below.</p>
       <label style={{ display: 'block', marginTop: 18 }}>Username<input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required style={loginInput}/></label>
       <label style={{ display: 'block', marginTop: 14 }}>Password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required style={loginInput}/></label>
       {error && <p role="alert" style={{ color: '#ff7182' }}>{error}</p>}
       <button className="btn primary full" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'}</button>
-      <p style={{ color: '#7890aa', fontSize: 11, lineHeight: 1.5 }}>For a first local run, see README.md. Never use example credentials on an exposed server.</p>
+      {demoEnabled && (
+        <button
+          type="button"
+          className="btn glass full"
+          disabled={busy}
+          onClick={handleDemoLogin}
+          style={{ marginTop: 10, borderColor: '#13ddf566', color: '#7dd3fc' }}
+        >
+          ⚡ 1-Click Demo Access (Judge / Recruiter)
+        </button>
+      )}
+      <p style={{ color: '#7890aa', fontSize: 11, lineHeight: 1.5, marginTop: 14 }}>Demo mode runs pre-seeded Kolkata telemetry & 3D Google Maps Digital Twin. Set <code>ENABLE_DEMO_LOGIN=false</code> to lock down.</p>
     </form>
   </div>;
 }

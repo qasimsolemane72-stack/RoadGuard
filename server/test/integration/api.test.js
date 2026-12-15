@@ -135,4 +135,35 @@ describe('API Gateway Integration Tests', () => {
       assert.ok(res.body.error.includes('accuracy must be a non-negative number'));
     });
   });
+
+  describe('1-Click Demo Access (GET /api/auth/config & POST /api/auth/demo)', () => {
+    it('should issue a valid demo JWT token when demo login is enabled', async () => {
+      const cfg = await request(app).get('/api/auth/config');
+      assert.equal(cfg.status, 200);
+      assert.equal(cfg.body.demoEnabled, true);
+
+      const res = await request(app).post('/api/auth/demo');
+      assert.equal(res.status, 200);
+      assert.ok(res.body.token);
+      assert.equal(res.body.user.username, 'demo-reviewer');
+
+      const meRes = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${res.body.token}`);
+      assert.equal(meRes.status, 200);
+      assert.equal(meRes.body.user.username, 'demo-reviewer');
+    });
+
+    it('should reject demo login with 403 when ENABLE_DEMO_LOGIN=false', async () => {
+      const prev = process.env.ENABLE_DEMO_LOGIN;
+      process.env.ENABLE_DEMO_LOGIN = 'false';
+      try {
+        const res = await request(app).post('/api/auth/demo');
+        assert.equal(res.status, 403);
+      } finally {
+        if (prev === undefined) delete process.env.ENABLE_DEMO_LOGIN;
+        else process.env.ENABLE_DEMO_LOGIN = prev;
+      }
+    });
+  });
 });

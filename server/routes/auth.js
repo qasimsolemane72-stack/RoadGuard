@@ -21,6 +21,29 @@ router.post('/login', authLimiter, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function isDemoLoginEnabled() {
+  if (process.env.ENABLE_DEMO_LOGIN === 'false') return false;
+  return process.env.ENABLE_DEMO_LOGIN === 'true' || process.env.NODE_ENV !== 'production';
+}
+
+router.get('/config', (_req, res) => {
+  res.json({ demoEnabled: isDemoLoginEnabled() });
+});
+
+router.post('/demo', authLimiter, (_req, res) => {
+  if (!isDemoLoginEnabled()) {
+    return res.status(403).json({ error: 'Demo login is disabled on this server.' });
+  }
+  const demoUser = {
+    id: 'demo-reviewer',
+    username: 'demo-reviewer',
+    name: 'Judge / Recruiter Demo',
+    role: 'admin',
+  };
+  const token = signToken(demoUser);
+  res.json({ token, user: demoUser });
+});
+
 router.get('/me', requireAuth, (req, res) => {
   res.json({ user: { id: req.user.sub, username: req.user.username, name: req.user.name, role: req.user.role } });
 });

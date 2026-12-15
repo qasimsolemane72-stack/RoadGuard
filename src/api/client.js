@@ -2,7 +2,8 @@
 // In dev, Vite proxies /api and /uploads to http://localhost:4000 (see vite.config.js),
 // so relative paths work without any CORS configuration.
 
-const BASE = '/api';
+const BACKEND_ORIGIN = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
+const BASE = (import.meta.env.VITE_API_BASE_URL || (BACKEND_ORIGIN ? `${BACKEND_ORIGIN}/api` : '/api')).replace(/\/$/, '');
 
 let authToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('roadguard_token') : null;
 export function setAuthToken(token) {
@@ -38,6 +39,8 @@ async function request(path, { method = 'GET', body, isForm = false } = {}) {
 export const api = {
   // Auth
   login: (username, password) => request('/auth/login', { method: 'POST', body: { username, password } }),
+  demoLogin: () => request('/auth/demo', { method: 'POST' }),
+  authConfig: () => request('/auth/config'),
   me: () => request('/auth/me'),
 
   // Reports
