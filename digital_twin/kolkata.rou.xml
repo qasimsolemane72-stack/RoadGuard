@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vehicle demand definitions for Kolkata Arterial Simulation -->
+<routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <vType id="passenger_car" accel="2.6" decel="4.5" sigma="0.5" length="4.5" maxSpeed="13.89" color="0,1,0"/>
+    <vType id="connected_vehicle" accel="3.0" decel="5.0" sigma="0.2" length="4.5" maxSpeed="13.89" color="0,0.8,1"/>
+
+    <!-- Routes -->
+    <route id="route_main" edges="E_IN E_HAZARD_ZONE"/>
+    <route id="route_rerouted" edges="E_IN E_DETOUR_IN E_DETOUR_OUT"/>
+
+    <!-- Flow: 600 vehicles/hour -->
+    <flow id="flow_traffic" type="connected_vehicle" begin="0" end="3600" number="600" from="E_IN" to="E_HAZARD_ZONE" departLane="best" departSpeed="max"/>
+</routes>
