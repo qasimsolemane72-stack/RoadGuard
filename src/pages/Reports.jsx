@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useStore, statusLabel } from '../state/StoreContext';
 
 const SEVERITY_TAG = { critical: 'redtag', moderate: 'orangetag', minor: 'greentag' };
@@ -8,6 +8,8 @@ const NEXT_ACTION_LABEL = { open: 'Review', assigned: 'Track', repair: 'Track', 
 
 export default function Reports() {
   const { state, openModal, setReportSearch, setReportFilter, advanceReportStatus, claimReportTicket, showToast } = useStore();
+  const [selectedCrew, setSelectedCrew] = useState('F-01');
+  const crewOptions = state.fleet?.length ? state.fleet.map((f) => f.id) : ['F-01', 'PB-14', 'IU-03'];
 
   const filtered = useMemo(() => {
     const q = state.reportSearchTerm.toLowerCase();
@@ -54,6 +56,11 @@ export default function Reports() {
           <option value="moderate">Moderate</option>
           <option value="minor">Minor</option>
         </select>
+        <select aria-label="Dispatch Crew" value={selectedCrew} onChange={(e) => setSelectedCrew(e.target.value)}>
+          {crewOptions.map((id) => (
+            <option key={id} value={id}>Crew: {id}</option>
+          ))}
+        </select>
         <button className="btn glass" onClick={exportCsv}>Export CSV</button>
       </div>
 
@@ -90,7 +97,7 @@ export default function Reports() {
                 <td>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {r.status === 'open' && !r.assignedCrewId && claimReportTicket && (
-                      <button className="tiny" onClick={() => claimReportTicket(r.id, 'F-01')}>
+                      <button className="tiny" onClick={() => claimReportTicket(r.id, selectedCrew)}>
                         Claim
                       </button>
                     )}

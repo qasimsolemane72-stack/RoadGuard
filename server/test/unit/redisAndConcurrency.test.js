@@ -6,6 +6,8 @@ import { getCachedReports, setCachedReports, invalidateLocalityCache, getCacheMe
 import { findNearbyHazard, registerHazard, resetGeoDedupeForTests } from '../../lib/geoDedupe.js';
 import { distanceMeters } from '../../lib/haversine.js';
 import { recordFailoverEvent, getPendingEventsForLocality, markEventsReplayed, getReconciliationSummary, resetReconciliationLogForTests } from '../../lib/reconciliationLog.js';
+import { acquireIdempotencyLock, releaseIdempotencyLock, resetIdempotencyForTests } from '../../lib/idempotency.js';
+import { severityFromDetectionScore } from '../../domain.js';
 
 /**
  * Lightweight fake Redis adapter supporting Lua sliding-window eval,
@@ -37,9 +39,13 @@ function createFakeRedis() {
     async get(key) {
       return strings.has(key) ? strings.get(key) : null;
     },
-    async set(key, value) {
+    async set(key, value, ...args) {
+      if (args.includes('NX') && strings.has(key)) return null;
       strings.set(key, String(value));
       return 'OK';
+    },
+    async del(key) {
+      return strings.delete(key) ? 1 : 0;
     },
     async incr(key) {
       const next = Number(strings.get(key) || 0) + 1;
@@ -90,6 +96,7 @@ describe('Redis Layer & Failover Outbox Unit Tests', () => {
     resetLocalityCacheForTests();
     resetGeoDedupeForTests();
     resetReconciliationLogForTests();
+    resetIdempotencyForTests();
     setRedisClientForTests(null);
   });
 
@@ -192,5 +199,29 @@ describe('Redis Layer & Failover Outbox Unit Tests', () => {
     const after = getReconciliationSummary();
     assert.equal(after.totalPending, 0);
     assert.equal(after.totalReplayed, 1);
+  });
+
+  it('prevents concurrent duplicate processing with atomic Idempotency-Key NX lock', async () => {
+    setRedisClientForTests(createFakeRedis());
+    const [lock1, lock2] = await Promise.all([
+      acquireIdempotencyLock('create_report', 'same-key-99', 30),
+      acquireIdempotencyLock('create_report', 'same-key-99', 30),
+    ]);
+    assert.deepEqual([lock1.acquired, lock2.acquired].sort(), [false, true]);
+
+    await releaseIdempotencyLock('create_report', 'same-key-99');
+    const lock3 = await acquireIdempotencyLock('create_report', 'same-key-99', 30);
+    assert.equal(lock3.acquired, true);
+  });
+
+  it('normalizes string and numeric severityScore values accurately', () => {
+    assert.equal(severityFromDetectionScore('HIGH'), 'critical');
+    assert.equal(severityFromDetectionScore('MEDIUM'), 'moderate');
+    assert.equal(severityFromDetectionScore('LOW'), 'minor');
+    assert.equal(severityFromDetectionScore(0.91), 'critical');
+    assert.equal(severityFromDetectionScore(0.55), 'moderate');
+    assert.equal(severityFromDetectionScore(0.2), 'minor');
+    assert.equal(severityFromDetectionScore(88), 'critical');
+    assert.equal(severityFromDetectionScore(60), 'moderate');
   });
 });

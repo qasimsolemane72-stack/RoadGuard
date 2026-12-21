@@ -22,8 +22,18 @@ import {
   validateClaimPayload,
 } from '../middleware/validation.js';
 import { detectRoadDefect } from '../lib/cvInference.js';
-import { cacheScopeForQuery, getCachedReports, setCachedReports } from '../lib/localityCache.js';
-import { getIdempotentResponse, saveIdempotentResponse } from '../lib/idempotency.js';
+import {
+  cacheScopeForQuery,
+  getCachedReports,
+  setCachedReports,
+  invalidateLocalityCache,
+} from '../lib/localityCache.js';
+import {
+  getIdempotentResponse,
+  saveIdempotentResponse,
+  acquireIdempotencyLock,
+  releaseIdempotencyLock,
+} from '../lib/idempotency.js';
 import { recordFailoverEvent } from '../lib/reconciliationLog.js';
 
 /**
@@ -31,7 +41,7 @@ import { recordFailoverEvent } from '../lib/reconciliationLog.js';
  *   1. Hot locality read caching (O(1) generation-versioned Redis/memory TTL)
  *   2. Distributed sliding-window rate limiting
  *   3. Spatial-temporal pothole deduplication (15m / 60s window)
- *   4. Idempotency-Key replay protection on mutating writes
+ *   4. Idempotency-Key replay + atomic in-flight lock protection
  *   5. Optimistic locking (version / If-Match / ETag) preventing double-dispatch
  *   6. Automatic regional-node failover to Firestore central fallback + outbox log
  */
@@ -102,6 +112,7 @@ export default function reportsRouter(io) {
       const node = localityNode || cityNode || stateNode;
 
       let payload;
+      let isFailover = false;
       if (node) {
         const t0 = performance.now();
         try {
@@ -111,6 +122,7 @@ export default function reportsRouter(io) {
         } catch {
           // Automatic failover to central Firestore query when regional node is down
           const failoverMs = performance.now() - t0;
+          isFailover = true;
           const reports = await listReports({ ...filters, locality, city, state });
           res.setHeader('X-Failover', 'true');
           payload = {
@@ -125,10 +137,16 @@ export default function reportsRouter(io) {
         payload = { reports };
       }
 
-      const saved = await setCachedReports({ key: cached.key, payload });
-      res.setHeader('X-Cache', 'MISS');
-      res.setHeader('X-Cache-Store', saved.store);
-      res.setHeader('X-Cache-TTL', String(saved.ttlSec));
+      // Never cache degraded failover responses so healthy nodes take back traffic immediately
+      if (isFailover) {
+        res.setHeader('X-Cache', 'BYPASS');
+      } else {
+        const saved = await setCachedReports({ key: cached.key, payload });
+        res.setHeader('X-Cache', 'MISS');
+        res.setHeader('X-Cache-Store', saved.store);
+        res.setHeader('X-Cache-TTL', String(saved.ttlSec));
+      }
+
       res.json(payload);
     } catch (err) { next(err); }
   });
@@ -144,14 +162,20 @@ export default function reportsRouter(io) {
 
   // POST /api/reports
   router.post('/', reportSubmitLimiter, upload.single('photo'), validateReportPayload, async (req, res, next) => {
+    const idempotencyKey = req.headers['idempotency-key'];
+    let lockAcquired = false;
     try {
-      const idempotencyKey = req.headers['idempotency-key'];
       if (idempotencyKey) {
         const replay = await getIdempotentResponse('create_report', idempotencyKey);
         if (replay) {
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(replay.status).json(replay.body);
         }
+        const lock = await acquireIdempotencyLock('create_report', idempotencyKey);
+        if (!lock.acquired) {
+          return res.status(409).json({ error: 'Request with this Idempotency-Key is already in progress.', code: 'IDEMPOTENCY_CONFLICT' });
+        }
+        lockAcquired = true;
       }
 
       const { location, damage, description = '', state, city, locality, lat, lng, sourceDeviceId, severity } = req.body || {};
@@ -195,8 +219,13 @@ export default function reportsRouter(io) {
           if (code >= 400) return res.status(code).json(body);
           result = body;
           servedBy = node;
+          // Ensure gateway's local cache invalidates even when running without shared Redis
+          await invalidateLocalityCache({
+            locality: result.report?.locality || locality,
+            city: result.report?.city || city,
+            state: result.report?.state || state,
+          });
         } catch (err) {
-          // Regional node outage: fail over immediately to central Firestore and record outbox event
           const failoverLatencyMs = performance.now() - t0;
           failover = true;
           result = await createReport(payload);
@@ -234,19 +263,29 @@ export default function reportsRouter(io) {
       }
 
       res.status(statusCode).json(responseBody);
-    } catch (err) { next(err); }
+    } catch (err) {
+      next(err);
+    } finally {
+      if (lockAcquired) await releaseIdempotencyLock('create_report', idempotencyKey);
+    }
   });
 
-  // POST /api/reports/mobile-detection — spatial-temporal dedupe + idempotency
+  // POST /api/reports/mobile-detection — spatial-temporal dedupe + atomic idempotency
   router.post('/mobile-detection', mobileIngestLimiter, validateMobileDetectionPayload, async (req, res, next) => {
+    const idempotencyKey = req.headers['idempotency-key'];
+    let lockAcquired = false;
     try {
-      const idempotencyKey = req.headers['idempotency-key'];
       if (idempotencyKey) {
         const replay = await getIdempotentResponse('mobile_detection', idempotencyKey);
         if (replay) {
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(replay.status).json(replay.body);
         }
+        const lock = await acquireIdempotencyLock('mobile_detection', idempotencyKey);
+        if (!lock.acquired) {
+          return res.status(409).json({ error: 'Request with this Idempotency-Key is already in progress.', code: 'IDEMPOTENCY_CONFLICT' });
+        }
+        lockAcquired = true;
       }
 
       const { deviceId, timestamp, location, detection, telemetry } = req.body || {};
@@ -275,19 +314,30 @@ export default function reportsRouter(io) {
       }
 
       res.status(statusCode).json(responseBody);
-    } catch (err) { next(err); }
+    } catch (err) {
+      next(err);
+    } finally {
+      if (lockAcquired) await releaseIdempotencyLock('mobile_detection', idempotencyKey);
+    }
   });
 
   // POST /api/reports/:id/claim — atomic repair crew claim (prevents double-dispatch)
   router.post('/:id/claim', requireAuth, validateClaimPayload, async (req, res, next) => {
+    const idempotencyKey = req.headers['idempotency-key'];
+    const scope = `claim_${req.params.id}`;
+    let lockAcquired = false;
     try {
-      const idempotencyKey = req.headers['idempotency-key'];
       if (idempotencyKey) {
-        const replay = await getIdempotentResponse(`claim_${req.params.id}`, idempotencyKey);
+        const replay = await getIdempotentResponse(scope, idempotencyKey);
         if (replay) {
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(replay.status).json(replay.body);
         }
+        const lock = await acquireIdempotencyLock(scope, idempotencyKey);
+        if (!lock.acquired) {
+          return res.status(409).json({ error: 'Claim with this Idempotency-Key is already in progress.', code: 'IDEMPOTENCY_CONFLICT' });
+        }
+        lockAcquired = true;
       }
 
       const expectedVersion = parseExpectedVersion(req);
@@ -302,12 +352,14 @@ export default function reportsRouter(io) {
       res.setHeader('ETag', `"${result.report.version}"`);
 
       if (idempotencyKey) {
-        await saveIdempotentResponse(`claim_${req.params.id}`, idempotencyKey, 200, result);
+        await saveIdempotentResponse(scope, idempotencyKey, 200, result);
       }
       res.json(result);
     } catch (err) {
       if (handleConflict(res, err)) return;
       next(err);
+    } finally {
+      if (lockAcquired) await releaseIdempotencyLock(scope, idempotencyKey);
     }
   });
 

@@ -76,6 +76,8 @@ async function findTemporalDuplicate({ shardRef, locality, lat, lng, now }) {
         return { docRef: docSnap.ref, store: indexed.store };
       }
     }
+    // Prune resolved, deleted, or expired IDs so dead entries never mask active hazards
+    await removeHazard({ locality, reportId: indexed.reportId });
   }
 
   // Shard scan fallback (covers cold Redis or pre-existing docs inside the 60s window)

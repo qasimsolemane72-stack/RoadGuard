@@ -156,7 +156,7 @@ Measured across 100 empirical round-trip iterations under high concurrent load:
 
 ## 6. Automated Verification & Testing Suite
 
-RoadGuard includes **59 automated tests** (47 backend unit/integration + 12 frontend React Testing Library smoke tests) covering Redis Lua rate limiting, O(1) cache invalidation, 15-dashcam spatial-temporal deduplication, `Idempotency-Key` replay, concurrent `409 Conflict` double-dispatch protection, failover reconciliation, and React UI controls:
+RoadGuard includes **61 automated tests** (49 backend unit/integration + 12 frontend React Testing Library smoke tests) covering Redis Lua rate limiting, O(1) cache invalidation, 15-dashcam spatial-temporal deduplication, `Idempotency-Key` replay & NX locks, numeric/string severity normalization, concurrent `409 Conflict` double-dispatch protection, failover reconciliation, and React UI controls:
 
 ```bash
 # Run all tests (backend + frontend)

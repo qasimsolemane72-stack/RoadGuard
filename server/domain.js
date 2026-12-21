@@ -13,14 +13,22 @@ export function severityForDamage(damage) {
   return DAMAGE_SEVERITY_TABLE[damage] || 'minor';
 }
 
-// Mobile/edge detections report severity as HIGH/MEDIUM/LOW (see the
-// ingestion payload schema in the architecture PDF) rather than a damage
-// type string — map that scale onto the same critical/moderate/minor used
-// everywhere else in the app.
+// Mobile/edge detections report severity either as HIGH/MEDIUM/LOW strings
+// or numeric scores in [0, 1] / [0, 100]. Normalize all formats cleanly.
 export function severityFromDetectionScore(severityScore) {
-  const key = String(severityScore || '').toUpperCase();
-  if (key === 'HIGH') return 'critical';
-  if (key === 'MEDIUM') return 'moderate';
+  if (typeof severityScore === 'number' && Number.isFinite(severityScore)) {
+    const normalized = severityScore > 1 ? severityScore / 100 : severityScore;
+    if (normalized >= 0.75) return 'critical';
+    if (normalized >= 0.45) return 'moderate';
+    return 'minor';
+  }
+  const raw = String(severityScore ?? '').trim();
+  if (raw !== '' && !Number.isNaN(Number(raw))) {
+    return severityFromDetectionScore(Number(raw));
+  }
+  const key = raw.toUpperCase();
+  if (key === 'HIGH' || key === 'CRITICAL') return 'critical';
+  if (key === 'MEDIUM' || key === 'MODERATE') return 'moderate';
   return 'minor';
 }
 

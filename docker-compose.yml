@@ -34,13 +34,14 @@ services:
     environment:
       - PORT=4000
       - NODE_ENV=production
+      - ENABLE_DEMO_LOGIN=${ENABLE_DEMO_LOGIN:-true}
       - REDIS_URL=redis://redis:6379
       - LOCALITY_CACHE_TTL_SEC=30
       - DEDUPE_RADIUS_METERS=15
       - DEDUPE_WINDOW_SEC=60
       - CORS_ORIGIN=http://localhost:5173,http://localhost:80,http://localhost
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-roadguard123}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-change-this-admin-password-in-env}
       - JWT_SECRET=${JWT_SECRET:-roadguard-production-jwt-secret-min-32-chars}
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
       - FIREBASE_CLIENT_EMAIL=${FIREBASE_CLIENT_EMAIL:-}
@@ -91,6 +92,7 @@ services:
       - LEVEL=locality
       - REGION=Ballygunge
       - PORT=4101
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network
@@ -109,6 +111,7 @@ services:
       - LEVEL=locality
       - REGION=Salt Lake
       - PORT=4102
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network
@@ -127,6 +130,7 @@ services:
       - LEVEL=locality
       - REGION=Shibpur
       - PORT=4103
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network
@@ -145,6 +149,7 @@ services:
       - LEVEL=city
       - REGION=Kolkata
       - PORT=4201
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network
@@ -163,6 +168,7 @@ services:
       - LEVEL=city
       - REGION=Howrah
       - PORT=4202
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network
@@ -181,6 +187,7 @@ services:
       - LEVEL=state
       - REGION=West Bengal
       - PORT=4301
+      - REDIS_URL=redis://redis:6379
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-demo-roadguard}
     networks:
       - roadguard-network

@@ -198,6 +198,8 @@ describe('API Gateway Integration Tests', () => {
       }
 
       assert.equal(lastConfidence, 15);
+      const fetched = await request(app).get(`/api/reports/${reportId}`);
+      assert.equal(fetched.body.report.severity, 'critical');
     });
 
     it('replays Idempotency-Key responses without double-incrementing confidenceCount', async () => {
@@ -262,14 +264,29 @@ describe('API Gateway Integration Tests', () => {
       assert.equal(staleAdvance.body.currentVersion, 2);
     });
 
-    it('serves hot locality reads from cache (MISS -> HIT) and invalidates on write', async () => {
-      const r1 = await request(app).get('/api/reports?locality=Salt+Lake');
+    it('bypasses cache on degraded regional failover and serves MISS -> HIT -> MISS on healthy reads', async () => {
+      // Salt Lake node (:4102) is offline during unit tests -> failover bypasses cache
+      const fo = await request(app).get('/api/reports?locality=Salt+Lake');
+      assert.equal(fo.status, 200);
+      assert.equal(fo.headers['x-failover'], 'true');
+      assert.equal(fo.headers['x-cache'], 'BYPASS');
+
+      // Global / central query caches cleanly (MISS -> HIT) and invalidates on write
+      const r1 = await request(app).get('/api/reports');
       assert.equal(r1.status, 200);
       assert.equal(r1.headers['x-cache'], 'MISS');
 
-      const r2 = await request(app).get('/api/reports?locality=Salt+Lake');
+      const r2 = await request(app).get('/api/reports');
       assert.equal(r2.status, 200);
       assert.equal(r2.headers['x-cache'], 'HIT');
+
+      await request(app)
+        .post('/api/reports')
+        .send({ location: 'Gariahat Crossing', damage: 'Large Crack' });
+
+      const r3 = await request(app).get('/api/reports');
+      assert.equal(r3.status, 200);
+      assert.equal(r3.headers['x-cache'], 'MISS');
 
       const topo = await request(app).get('/api/topology');
       assert.equal(topo.status, 200);

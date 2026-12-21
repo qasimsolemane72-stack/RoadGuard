@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { StoreContext } from '../state/StoreContext';
 import Dashboard from '../pages/Dashboard';
 import Reports from '../pages/Reports';
@@ -188,13 +188,15 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
       fireEvent.change(locationInput, { target: { value: 'Park Street Crossroad' } });
 
       const submitBtn = screen.getByRole('button', { name: /Submit Report/i });
-      await fireEvent.click(submitBtn);
+      fireEvent.click(submitBtn);
 
-      expect(submitMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          location: 'Park Street Crossroad',
-        })
-      );
+      await waitFor(() => {
+        expect(submitMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            location: 'Park Street Crossroad',
+          })
+        );
+      });
     });
   });
 

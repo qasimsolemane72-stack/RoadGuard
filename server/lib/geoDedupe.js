@@ -55,7 +55,7 @@ export async function findNearbyHazard({ locality, lat, lng, nowMs = Date.now(),
         'm',
         'ASC',
         'COUNT',
-        5
+        10
       );
       if (Array.isArray(candidates) && candidates.length > 0) {
         for (const reportId of candidates) {

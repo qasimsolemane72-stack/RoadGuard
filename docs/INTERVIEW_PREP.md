@@ -159,7 +159,7 @@ RETURNING *;
 > "Two failure modes I explicitly solved: first, **write amplification** — 15 dashcams hitting the same pothole within 60 seconds increment a single `confidenceCount` instead of inserting 15 duplicate tickets. Second, **double-dispatch and outages** — crew claims use atomic **optimistic locking** on a `version` field (returning `409 Conflict` to the loser), and if a locality node drops, the gateway fails over to central Firestore in ~12.4 ms and queues an **idempotent outbox replay** event."
 >
 > **1:40–2:00 — Hand Off the Wheel:**
-> "It ships with 59 automated tests, Docker Compose with Redis, CI, and a 1-click live demo. Happy to dive deeper into the **Redis Lua limiter**, **concurrency/failover design**, or the **3D geospatial road alignment**—whichever is most useful."
+> "It ships with 61 automated tests, Docker Compose with Redis, CI, and a 1-click live demo. Happy to dive deeper into the **Redis Lua limiter**, **concurrency/failover design**, or the **3D geospatial road alignment**—whichever is most useful."
 
 ---
 

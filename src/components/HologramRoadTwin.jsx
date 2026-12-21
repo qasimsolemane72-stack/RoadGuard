@@ -245,9 +245,15 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
   };
 }
 
+const OVERPASS_MIRRORS = [
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+
 /**
- * Fetches real surrounding roads AND real building footprints from an unblocked Overpass mirror
- * so 3D holographic streets & buildings align 1:1 with the real Google Maps geography.
+ * Fetches real surrounding roads AND real building footprints across fast Overpass
+ * mirrors (cached in sessionStorage per bounding box so mode switches are instant).
  */
 async function fetchRealMapFeatures(bounds, signal) {
   const padLat = (bounds.north - bounds.south) * 0.15;
@@ -257,15 +263,43 @@ async function fetchRealMapFeatures(bounds, signal) {
   const n = bounds.north - padLat;
   const e = bounds.east - padLng;
 
-  const query = `[out:json][timeout:6];(way["highway"~"motorway|trunk|primary|secondary|tertiary|residential"](${s},${w},${n},${e});way["building"](${s},${w},${n},${e}););out geom;`;
-  const resp = await fetch('https://maps.mail.ru/osm/tools/overpass/api/interpreter', {
-    method: 'POST',
-    body: `data=${encodeURIComponent(query)}`,
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    signal,
-  });
-  if (!resp.ok) throw new Error('Overpass mirror unavailable');
-  const data = await resp.json();
+  const cacheKey = `rg_osm_${s.toFixed(4)}_${w.toFixed(4)}_${n.toFixed(4)}_${e.toFixed(4)}`;
+  try {
+    const cached = sessionStorage.getItem(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch {
+    // Ignore storage unavailability
+  }
+
+  const query = `[out:json][timeout:9];(way["highway"~"motorway|trunk|primary|secondary|tertiary|residential"](${s},${w},${n},${e});way["building"](${s},${w},${n},${e}););out geom;`;
+  let data = null;
+
+  for (const mirror of OVERPASS_MIRRORS) {
+    if (signal?.aborted) throw new Error('Aborted');
+    const localAbort = new AbortController();
+    const timer = setTimeout(() => localAbort.abort(), 9500);
+    const onParentAbort = () => localAbort.abort();
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+    try {
+      const resp = await fetch(mirror, {
+        method: 'POST',
+        body: `data=${encodeURIComponent(query)}`,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: localAbort.signal,
+      });
+      if (resp.ok) {
+        data = await resp.json();
+        if (Array.isArray(data?.elements) && data.elements.length > 0) break;
+      }
+    } catch {
+      // Try next mirror
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onParentAbort);
+    }
+  }
+
+  if (!data) throw new Error('All Overpass mirrors unavailable');
 
   const roads = [];
   const buildings = [];
@@ -279,7 +313,16 @@ async function fetchRealMapFeatures(bounds, signal) {
       buildings.push({ id: el.id, levels, points: pts });
     }
   }
-  return { roads, buildings };
+  const result = { roads, buildings };
+  try {
+    sessionStorage.setItem(cacheKey, JSON.stringify({
+      roads: roads.slice(0, 140),
+      buildings: buildings.slice(0, 180),
+    }));
+  } catch {
+    // Ignore quota errors
+  }
+  return result;
 }
 
 export default function HologramRoadTwin({
@@ -297,6 +340,7 @@ export default function HologramRoadTwin({
   const modeRef = useRef(mode);
   const hasHazardRef = useRef(hasHazard);
   const autoRotateRef = useRef(autoRotate);
+  const reportsRef = useRef(reports);
 
   const [hudTelemetry, setHudTelemetry] = useState({
     pitch: 42,
@@ -311,7 +355,8 @@ export default function HologramRoadTwin({
     modeRef.current = mode;
     hasHazardRef.current = hasHazard;
     autoRotateRef.current = autoRotate;
-  }, [mode, hasHazard, autoRotate]);
+    reportsRef.current = reports;
+  }, [mode, hasHazard, autoRotate, reports]);
 
   const corridor = CORRIDORS[corridorKey] || CORRIDORS.em_bypass;
 
@@ -624,7 +669,7 @@ export default function HologramRoadTwin({
       }
 
       // 5. Real RoadGuard GPS Incident Reports located within this map view
-      reports.forEach((rep) => {
+      reportsRef.current.forEach((rep) => {
         const lat = Number(rep.lat ?? rep.latitude);
         const lng = Number(rep.lng ?? rep.longitude);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
@@ -814,7 +859,7 @@ export default function HologramRoadTwin({
       controls.dispose();
       renderer.dispose();
     };
-  }, [corridorKey, mapStyle, corridor, reports]);
+  }, [corridorKey, mapStyle, corridor]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: 480, borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(0, 240, 255, 0.35)', background: '#020812' }}>
