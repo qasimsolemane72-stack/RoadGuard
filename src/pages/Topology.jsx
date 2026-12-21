@@ -37,6 +37,7 @@ function NodeCard({ node }) {
 export default function Topology() {
   const [topology, setTopology] = useState(null);
   const [error, setError] = useState(null);
+  const [reconcileMsg, setReconcileMsg] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,25 +54,79 @@ export default function Topology() {
     return () => { cancelled = true; clearInterval(interval); };
   }, []);
 
+  async function triggerReconcile(slug) {
+    try {
+      const res = await api.reconcileLocality(slug);
+      setReconcileMsg(`Replayed ${res.replayed} event(s) to ${slug} (${res.remaining} remaining).`);
+      const fresh = await api.getTopology();
+      setTopology(fresh);
+    } catch (err) {
+      setReconcileMsg(`Reconciliation failed: ${err.message}`);
+    }
+  }
+
   const totalNodes = topology ? TIER_ORDER.reduce((n, t) => n + topology[t].length, 0) : 0;
   const onlineNodes = topology ? TIER_ORDER.reduce((n, t) => n + topology[t].filter((x) => x.status === 'up').length, 0) : 0;
+  const infra = topology?.infrastructure;
+  const recon = topology?.reconciliation;
 
   return (
     <section id="topology" className="page generic active">
       <div className="page-head">
         <div>
-          <span className="overline">DECENTRALIZED BACKEND</span>
+          <span className="overline">DECENTRALIZED BACKEND · REDIS + FAILOVER OUTBOX</span>
           <h1>Node Topology</h1>
-          <p>Live status of the locality → city → state node hierarchy. Each node is its own process — a traffic spike in one region can't block another's.</p>
+          <p>Live status of the locality → city → state node hierarchy, Redis sliding-window rate limiter, locality read cache, and post-failover reconciliation log.</p>
         </div>
       </div>
 
       {error && <div className="panel" style={{ padding: 16, marginBottom: 14, color: '#ff7182' }}>Can't reach the gateway's topology endpoint: {error}</div>}
+      {reconcileMsg && <div className="panel" style={{ padding: 12, marginBottom: 14, color: '#7dd3fc', fontSize: 12 }}>{reconcileMsg}</div>}
 
       {topology && (
-        <div className="panel" style={{ padding: '14px 18px', marginBottom: 16, display: 'flex', gap: 24 }}>
+        <div className="panel" style={{ padding: '14px 18px', marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 28 }}>
           <div><span className="overline">NODES ONLINE</span><h2 style={{ margin: '4px 0 0' }}>{onlineNodes} / {totalNodes}</h2></div>
-          <div><span className="overline">POLLING</span><h2 style={{ margin: '4px 0 0' }}>Every 4s</h2></div>
+          <div>
+            <span className="overline">REDIS LAYER</span>
+            <h2 style={{ margin: '4px 0 0', color: infra?.redis?.connected ? 'var(--green)' : '#fbbf24' }}>
+              {infra?.redis?.connected ? 'Connected' : 'Memory Fallback'}
+            </h2>
+          </div>
+          <div>
+            <span className="overline">CACHE HIT RATE</span>
+            <h2 style={{ margin: '4px 0 0' }}>
+              {infra?.cache ? `${infra.cache.hitRatePct}%` : '0%'}
+              <small style={{ fontSize: 11, color: '#7890aa', marginLeft: 6 }}>
+                ({infra?.cache?.hits ?? 0}H / {infra?.cache?.misses ?? 0}M · TTL {infra?.cache?.ttlSec ?? 30}s)
+              </small>
+            </h2>
+          </div>
+          <div>
+            <span className="overline">GEO DEDUPE</span>
+            <h2 style={{ margin: '4px 0 0' }}>
+              {infra?.dedupe ? `${infra.dedupe.radiusMeters}m / ${infra.dedupe.windowSec}s` : '15m / 60s'}
+            </h2>
+          </div>
+          <div>
+            <span className="overline">FAILOVER OUTBOX</span>
+            <h2 style={{ margin: '4px 0 0', color: (recon?.totalPending ?? 0) > 0 ? '#fbbf24' : 'var(--green)' }}>
+              {recon?.totalPending ?? 0} pending
+              <small style={{ fontSize: 11, color: '#7890aa', marginLeft: 6 }}>
+                ({recon?.totalReplayed ?? 0} replayed)
+              </small>
+            </h2>
+          </div>
+        </div>
+      )}
+
+      {recon && recon.totalPending > 0 && (
+        <div className="panel" style={{ padding: 14, marginBottom: 18, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <span style={{ color: '#fbbf24', fontSize: 12 }}>Pending post-failover reconciliation:</span>
+          {Object.entries(recon.pendingByLocality || {}).map(([slug, count]) => (
+            <button key={slug} className="tiny" onClick={() => triggerReconcile(slug)}>
+              Replay {count} → {slug}
+            </button>
+          ))}
         </div>
       )}
 

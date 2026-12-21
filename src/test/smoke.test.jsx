@@ -215,4 +215,35 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
       expect(screen.getByTestId('hologram-twin-mock')).toHaveTextContent('howrah_bridge | baseline | hybrid | top');
     });
   });
+
+  describe('Optimistic Locking & Dedupe Display in Reports.jsx', () => {
+    it('shows version, confidence count badge, and triggers atomic Claim action', () => {
+      const claimMock = vi.fn();
+      renderWithStore(<Reports />, {
+        claimReportTicket: claimMock,
+        state: {
+          reports: [
+            {
+              id: 'REP-500',
+              location: 'Salt Lake Sector V',
+              damage: 'Deep Pothole',
+              severity: 'critical',
+              status: 'open',
+              score: 95,
+              version: 3,
+              confidenceCount: 15,
+              created: 1700000000000,
+            },
+          ],
+          fleet: [],
+          activity: [],
+          reportSearchTerm: '',
+          reportSeverityFilter: 'all',
+        },
+      });
+      expect(screen.getByText(/v3 · ×15/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /^Claim$/i }));
+      expect(claimMock).toHaveBeenCalledWith('REP-500', 'F-01');
+    });
+  });
 });

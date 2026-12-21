@@ -10,6 +10,8 @@ import { Server as SocketIOServer } from 'socket.io';
 import { initDB } from './db.js';
 import { attachUser } from './middleware/auth.js';
 import { UPLOAD_DIR } from './upload.js';
+import { getRedisClient, getRedisStatus } from './lib/redisClient.js';
+import { getCacheMetrics } from './lib/localityCache.js';
 
 import authRouter from './routes/auth.js';
 import reportsRouter from './routes/reports.js';
@@ -38,6 +40,7 @@ if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_PASSWORD || pro
 
 async function main() {
   await initDB({ adminUsername: ADMIN_USERNAME, adminPassword: ADMIN_PASSWORD });
+  getRedisClient();
 
   const app = express();
   const httpServer = createServer(app);
@@ -50,7 +53,12 @@ async function main() {
   app.use('/uploads', express.static(UPLOAD_DIR));
   app.use(express.static(path.join(__dirname, 'public')));
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true, time: Date.now() }));
+  app.get('/api/health', (_req, res) => res.json({
+    ok: true,
+    time: Date.now(),
+    redis: getRedisStatus(),
+    cache: getCacheMetrics(),
+  }));
 
   app.use('/api/auth', authRouter);
   app.use('/api/reports', reportsRouter(io));

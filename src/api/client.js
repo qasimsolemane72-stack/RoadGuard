@@ -15,8 +15,8 @@ export function setAuthToken(token) {
 }
 export function getAuthToken() { return authToken; }
 
-async function request(path, { method = 'GET', body, isForm = false } = {}) {
-  const headers = {};
+async function request(path, { method = 'GET', body, isForm = false, headers: extraHeaders = {} } = {}) {
+  const headers = { ...extraHeaders };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   if (!isForm && body !== undefined) headers['Content-Type'] = 'application/json';
 
@@ -31,7 +31,11 @@ async function request(path, { method = 'GET', body, isForm = false } = {}) {
 
   if (!res.ok) {
     const message = data?.error || `Request failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    err.code = data?.code;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -61,7 +65,16 @@ export const api = {
     if (photoFile) form.append('photo', photoFile);
     return request('/reports', { method: 'POST', body: form, isForm: true });
   },
-  advanceReport: (id) => request(`/reports/${id}/advance`, { method: 'PATCH' }),
+  advanceReport: (id, expectedVersion) => request(`/reports/${id}/advance`, {
+    method: 'PATCH',
+    headers: expectedVersion ? { 'If-Match': `"${expectedVersion}"` } : {},
+    body: expectedVersion ? { expectedVersion } : undefined,
+  }),
+  claimReport: (id, crewId, expectedVersion) => request(`/reports/${id}/claim`, {
+    method: 'POST',
+    headers: expectedVersion ? { 'If-Match': `"${expectedVersion}"` } : {},
+    body: { crewId, ...(expectedVersion ? { expectedVersion } : {}) },
+  }),
 
   // Fleet
   getFleet: () => request('/fleet'),
@@ -87,6 +100,7 @@ export const api = {
   getStats: () => request('/stats'),
   getAnalytics: () => request('/stats/analytics'),
 
-  // Node topology (decentralization proof)
+  // Node topology (decentralization + Redis + failover reconciliation proof)
   getTopology: () => request('/topology'),
+  reconcileLocality: (localitySlug) => request(`/topology/reconcile/${encodeURIComponent(localitySlug)}`, { method: 'POST' }),
 };

@@ -7,7 +7,7 @@ const STATUS_CLASS = { open: 'open', assigned: 'assigned', repair: 'repair', res
 const NEXT_ACTION_LABEL = { open: 'Review', assigned: 'Track', repair: 'Track', resolved: 'View' };
 
 export default function Reports() {
-  const { state, openModal, setReportSearch, setReportFilter, advanceReportStatus, showToast } = useStore();
+  const { state, openModal, setReportSearch, setReportFilter, advanceReportStatus, claimReportTicket, showToast } = useStore();
 
   const filtered = useMemo(() => {
     const q = state.reportSearchTerm.toLowerCase();
@@ -63,12 +63,23 @@ export default function Reports() {
           <tbody id="reportRows">
             {filtered.map((r) => (
               <tr key={r.id}>
-                <td>#{r.id}</td>
+                <td>
+                  #{r.id}
+                  <div style={{ fontSize: 10, color: '#7890aa' }}>
+                    v{r.version ?? 1}
+                    {(r.confidenceCount ?? 1) > 1 ? ` · ×${r.confidenceCount}` : ''}
+                  </div>
+                </td>
                 <td>{r.location}</td>
                 <td>{r.damage}</td>
                 <td><b className={`tag ${SEVERITY_TAG[r.severity]}`}>{SEVERITY_LABEL[r.severity]}</b></td>
                 <td>{r.score}%</td>
-                <td><b className={`status ${STATUS_CLASS[r.status]}`}>{statusLabel(r.status)}</b></td>
+                <td>
+                  <b className={`status ${STATUS_CLASS[r.status]}`}>{statusLabel(r.status)}</b>
+                  {r.assignedCrewId && (
+                    <div style={{ fontSize: 10, color: '#7dd3fc', marginTop: 2 }}>{r.assignedCrewId}</div>
+                  )}
+                </td>
                 <td>
                   {r.servedBy && r.servedBy.startsWith('http') ? (
                     <b className="tag greentag" title={r.servedBy}>{r.locality || r.city || r.state || 'node'}</b>
@@ -77,9 +88,16 @@ export default function Reports() {
                   )}
                 </td>
                 <td>
-                  <button className="tiny" disabled={r.status === 'resolved'} onClick={() => advanceReportStatus(r.id)}>
-                    {NEXT_ACTION_LABEL[r.status]}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {r.status === 'open' && !r.assignedCrewId && claimReportTicket && (
+                      <button className="tiny" onClick={() => claimReportTicket(r.id, 'F-01')}>
+                        Claim
+                      </button>
+                    )}
+                    <button className="tiny" disabled={r.status === 'resolved'} onClick={() => advanceReportStatus(r.id)}>
+                      {NEXT_ACTION_LABEL[r.status]}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

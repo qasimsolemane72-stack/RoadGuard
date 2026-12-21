@@ -1,5 +1,23 @@
 services:
   # ----------------------------------------------------------------------------
+  # Redis (Distributed Sliding-Window Rate Limit, Locality Cache & Geohash Dedupe)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: roadguard-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - roadguard-network
+
+  # ----------------------------------------------------------------------------
   # Gateway Backend API
   # ----------------------------------------------------------------------------
   gateway:
@@ -10,9 +28,16 @@ services:
     restart: unless-stopped
     ports:
       - "4000:4000"
+    depends_on:
+      redis:
+        condition: service_healthy
     environment:
       - PORT=4000
       - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - LOCALITY_CACHE_TTL_SEC=30
+      - DEDUPE_RADIUS_METERS=15
+      - DEDUPE_WINDOW_SEC=60
       - CORS_ORIGIN=http://localhost:5173,http://localhost:80,http://localhost
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-roadguard123}

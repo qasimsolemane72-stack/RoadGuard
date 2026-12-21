@@ -11,6 +11,12 @@ services:
         value: production
       - key: ENABLE_DEMO_LOGIN
         value: "true"
+      - key: LOCALITY_CACHE_TTL_SEC
+        value: "30"
+      - key: DEDUPE_RADIUS_METERS
+        value: "15"
+      - key: DEDUPE_WINDOW_SEC
+        value: "60"
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_PASSWORD

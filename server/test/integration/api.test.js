@@ -166,4 +166,116 @@ describe('API Gateway Integration Tests', () => {
       }
     });
   });
+
+  describe('Redis Deduplication, Idempotency & Optimistic Locking', () => {
+    it('deduplicates 15 dashcam hits on the same pothole within 60s into 1 record with confidenceCount 15', async () => {
+      const baseTs = Date.now();
+      const baseLoc = { latitude: 22.5801, longitude: 88.4201, accuracy: 4 };
+      let reportId = null;
+      let lastConfidence = 0;
+
+      for (let i = 0; i < 15; i++) {
+        const res = await request(app)
+          .post('/api/reports/mobile-detection')
+          .send({
+            deviceId: `dashcam-${i + 1}`,
+            timestamp: new Date(baseTs + i * 2000).toISOString(),
+            location: baseLoc,
+            detection: { class: 'pothole', confidence: 0.91, severityScore: 0.85 },
+            telemetry: { accelZPeak: 2.4, imuImpactConfirmed: true },
+          });
+
+        if (i === 0) {
+          assert.equal(res.status, 201);
+          assert.equal(res.body.deduplicated, false);
+          reportId = res.body.reportId;
+        } else {
+          assert.equal(res.status, 200);
+          assert.equal(res.body.deduplicated, true);
+          assert.equal(res.body.reportId, reportId);
+        }
+        lastConfidence = res.body.report.confidenceCount;
+      }
+
+      assert.equal(lastConfidence, 15);
+    });
+
+    it('replays Idempotency-Key responses without double-incrementing confidenceCount', async () => {
+      const payload = {
+        deviceId: 'dashcam-idem-1',
+        timestamp: new Date().toISOString(),
+        location: { latitude: 22.5265, longitude: 88.3654, accuracy: 3 },
+        detection: { class: 'pothole', confidence: 0.88, severityScore: 0.7 },
+      };
+
+      const first = await request(app)
+        .post('/api/reports/mobile-detection')
+        .set('Idempotency-Key', 'idem-test-key-001')
+        .send(payload);
+      assert.equal(first.status, 201);
+      assert.equal(first.body.report.confidenceCount, 1);
+
+      const retry = await request(app)
+        .post('/api/reports/mobile-detection')
+        .set('Idempotency-Key', 'idem-test-key-001')
+        .send(payload);
+      assert.equal(retry.status, 201);
+      assert.equal(retry.headers['x-idempotent-replay'], 'true');
+      assert.equal(retry.body.reportId, first.body.reportId);
+      assert.equal(retry.body.report.confidenceCount, 1);
+    });
+
+    it('prevents double-dispatch when two crews race to claim the same ticket', async () => {
+      const created = await request(app)
+        .post('/api/reports')
+        .send({ location: 'Park Street Junction', damage: 'Deep Pothole', locality: 'Ballygunge', city: 'Kolkata', state: 'West Bengal' });
+      assert.equal(created.status, 201);
+      const id = created.body.report.id;
+      const version = created.body.report.version;
+      assert.equal(version, 1);
+
+      const [crewA, crewB] = await Promise.all([
+        request(app)
+          .post(`/api/reports/${id}/claim`)
+          .set('Authorization', `Bearer ${validToken}`)
+          .send({ crewId: 'CREW-A', expectedVersion: version }),
+        request(app)
+          .post(`/api/reports/${id}/claim`)
+          .set('Authorization', `Bearer ${validToken}`)
+          .send({ crewId: 'CREW-B', expectedVersion: version }),
+      ]);
+
+      const statuses = [crewA.status, crewB.status].sort();
+      assert.deepEqual(statuses, [200, 409]);
+
+      const loser = crewA.status === 409 ? crewA : crewB;
+      assert.equal(loser.body.code, 'ALREADY_CLAIMED');
+
+      // Stale version on PATCH /advance also returns 409 Conflict
+      const staleAdvance = await request(app)
+        .patch(`/api/reports/${id}/advance`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .set('If-Match', '"1"')
+        .send({ expectedVersion: 1 });
+      assert.equal(staleAdvance.status, 409);
+      assert.equal(staleAdvance.body.code, 'VERSION_CONFLICT');
+      assert.equal(staleAdvance.body.currentVersion, 2);
+    });
+
+    it('serves hot locality reads from cache (MISS -> HIT) and invalidates on write', async () => {
+      const r1 = await request(app).get('/api/reports?locality=Salt+Lake');
+      assert.equal(r1.status, 200);
+      assert.equal(r1.headers['x-cache'], 'MISS');
+
+      const r2 = await request(app).get('/api/reports?locality=Salt+Lake');
+      assert.equal(r2.status, 200);
+      assert.equal(r2.headers['x-cache'], 'HIT');
+
+      const topo = await request(app).get('/api/topology');
+      assert.equal(topo.status, 200);
+      assert.ok(topo.body.infrastructure?.redis);
+      assert.ok(topo.body.infrastructure?.cache);
+      assert.ok(topo.body.reconciliation);
+    });
+  });
 });

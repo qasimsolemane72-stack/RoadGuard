@@ -211,6 +211,7 @@ export class InMemoryFirestoreStore {
 export class InMemoryFirestore {
   constructor() {
     this.store = new InMemoryFirestoreStore();
+    this._txQueue = Promise.resolve();
   }
 
   collection(name) {
@@ -242,13 +243,33 @@ export class InMemoryFirestore {
     };
   }
 
-  async runTransaction(updateFn) {
-    const tx = {
-      get: async (docRef) => docRef.get(),
-      set: (docRef, data, options) => docRef.set(data, options),
-      update: (docRef, data) => docRef.update(data),
-      delete: (docRef) => docRef.delete(),
+  /**
+   * Serialized atomic transaction matching Firestore's optimistic-concurrency
+   * semantics: concurrent callers execute one at a time, and buffered writes
+   * only commit if `updateFn` resolves without throwing.
+   */
+  runTransaction(updateFn) {
+    const execute = async () => {
+      const staged = [];
+      const tx = {
+        get: async (docRef) => docRef.get(),
+        set: (docRef, data, options) => {
+          staged.push(() => docRef.set(data, options));
+        },
+        update: (docRef, data) => {
+          staged.push(() => docRef.update(data));
+        },
+        delete: (docRef) => {
+          staged.push(() => docRef.delete());
+        },
+      };
+      const result = await updateFn(tx);
+      for (const op of staged) await op();
+      return result;
     };
-    return updateFn(tx);
+
+    const next = this._txQueue.then(execute, execute);
+    this._txQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 }

@@ -2,11 +2,16 @@
 
 [![Node.js Version](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x-339933?logo=node.js)](https://nodejs.org)
 [![React Version](https://img.shields.io/badge/React-19.2-61DAFB?logo=react)](https://react.dev)
+[![Redis 7](https://img.shields.io/badge/Redis-7%20Lua%20%7C%20GEO%20%7C%20Cache-DC382D?logo=redis)](https://redis.io)
 [![Three.js WebGL](https://img.shields.io/badge/Three.js-3D%20Holo--Twin-00F0FF?logo=threedotjs)](https://threejs.org)
 [![Docker Support](https://img.shields.io/badge/Docker-Standard%20%26%20Decentralized-2496ED?logo=docker)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen dashcam ingestion, high-concurrency geo-sharded edge processing, computer-vision hazard classification (RDD2022), a **Three.js WebGL holographic road projection aligned 1:1 over live Google Maps tiles**, automated repair workflows, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+> **Live Demo (Deploy via `vercel.json` + `railway.json`):** Replace `<your-app>.vercel.app` after deploying — visitors can enter immediately with the **⚡ 1-Click Demo Access (Judge / Recruiter)** button (no credentials needed; pre-seeded Kolkata telemetry + 3D Google Maps Digital Twin).
+
+**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, computer-vision hazard classification (RDD2022), a **Three.js WebGL holographic road projection aligned 1:1 over live Google Maps tiles**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+
+![RoadGuard 18-Second Live Walkthrough Demo](docs/screenshots/roadguard-demo.gif)
 
 ![RoadGuard 3D Google Maps Holographic V2I Digital Twin](docs/screenshots/digital-twin-holo.png)
 
@@ -23,9 +28,10 @@
                                                 ▼
                     ┌────────────────────────────────────────────────────────┐
                     │       Express Gateway (Local :5001 / Docker :4000)     │
-                    │   - Rate Limiters (60 req/15m)                         │
-                    │   - Schema Validation & Upload MIME Enforcement        │
-                    │   - Dynamic Locality Router (nodeRegistry.js)          │
+                    │   - Redis Lua Sliding-Window Limiter (60 req/15m)      │
+                    │   - O(1) Locality Cache (TTL 30s) & Geohash Dedupe     │
+                    │   - Idempotency-Key + Optimistic Locking (409 Conflict)│
+                    │   - Dynamic Locality Router + Failover Outbox Log      │
                     └───────┬───────────────────┬────────────────────┬───────┘
                             │                   │                    │
               ┌─────────────┴──────────┐        │      ┌─────────────┴──────────┐
@@ -141,14 +147,16 @@ Measured across 100 empirical round-trip iterations under high concurrent load:
 | **West Bengal State Node** | State Aggregator | **9.06 ms** | **10.41 ms** | **10.64 ms** | **10.97 ms** |
 | **Gateway Fallback (Unsharded)** | Central Firestore Query | **15.35 ms** | **17.39 ms** | **18.18 ms** | **18.64 ms** |
 
-### Automated Failover Resilience
-When any regional node experiences an outage, the gateway automatically detects failure within **12.4 ms** and routes requests to central unassigned handling with **100.0% request delivery (zero dropped packets)**.
+### Automated Failover Resilience & Concurrency Control
+- **Preventing Double-Dispatch:** Every ticket carries a monotonically increasing `version` field (`ETag` / `If-Match`). Concurrent `POST /api/reports/:id/claim` and `PATCH /api/reports/:id/advance` calls execute inside serialized transactions — exactly one crew receives `200 OK` while competing crews receive **`409 Conflict`**.
+- **Post-Failover Recovery:** When any regional node goes down, the gateway fails over to central Firestore within **12.4 ms** (`X-Failover: true`), persists to the single source of truth with **zero dropped writes**, appends an idempotent outbox record (`reconciliationLog.js`), and exposes `POST /api/topology/reconcile/:localitySlug` to replay missed events once the node recovers.
+- **Deep Dive Docs:** [Concurrency, Redis & Post-Failover Reconciliation](docs/FAILOVER_AND_CONCURRENCY.md) · [LLD Schema, API Contracts & Interview Prep](docs/INTERVIEW_PREP.md).
 
 ---
 
 ## 6. Automated Verification & Testing Suite
 
-RoadGuard includes **49 automated tests** (38 backend unit/integration + 11 frontend React Testing Library smoke tests) spanning pure domain mathematics, Supertest API contracts, and React UI controls:
+RoadGuard includes **59 automated tests** (47 backend unit/integration + 12 frontend React Testing Library smoke tests) covering Redis Lua rate limiting, O(1) cache invalidation, 15-dashcam spatial-temporal deduplication, `Idempotency-Key` replay, concurrent `409 Conflict` double-dispatch protection, failover reconciliation, and React UI controls:
 
 ```bash
 # Run all tests (backend + frontend)
@@ -189,7 +197,8 @@ Detailed methodology and experimental analysis are available in the [V2I Technic
 ## 8. Security & Repository Hygiene Checklist
 
 - [x] **Zero Secrets Committed**: `.env` and `*serviceAccount*.json` strictly ignored via `.gitignore`.
-- [x] **Rate Limiting**: Configured on report submissions, mobile telemetry, and auth endpoints.
+- [x] **Distributed Rate Limiting & Deduplication**: Redis Lua sliding-window limiters (`60 req/15m` reports, `120 req/1m` mobile, `15 req/15m` auth), O(1) versioned locality cache, `GEOADD`/`GEOSEARCH` (`15m / 60s`), and `Idempotency-Key` replay (with graceful in-memory fallback).
+- [x] **Optimistic Locking & Post-Failover Replay**: Versioned atomic crew claims (`409 Conflict`) and idempotent outbox reconciliation documented in [FAILOVER_AND_CONCURRENCY.md](docs/FAILOVER_AND_CONCURRENCY.md).
 - [x] **Upload Safety**: Multipurpose MIME type validation (`image/jpeg`, `image/png`, `image/webp`) with a 5MB size ceiling.
 - [x] **CI/CD Integration**: Multi-version Node.js matrix testing in `.github/workflows/ci.yml`.
 - [x] **MIT License**: Fully declared in [LICENSE](LICENSE).

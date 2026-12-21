@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import { firestore } from '../firebase.js';
 import { reportsGroupRef, slugify } from '../lib/geo.js';
-import { createReport } from '../reportsRepo.js';
+import { createReport, upsertReplayedReport } from '../reportsRepo.js';
 import { computeStats } from '../domain.js';
 
 /**
@@ -47,12 +47,24 @@ if (LEVEL === 'locality') {
   // what takes the hit if this locality suddenly gets a burst of reports.
   app.post('/reports', async (req, res, next) => {
     try {
-      const { location, damage, description, photoUrl, city, state, lat, lng, sourceDeviceId, locality } = req.body || {};
+      const { location, damage, description, photoUrl, city, state, lat, lng, sourceDeviceId, locality, severity, cvDetection } = req.body || {};
       if (slugify(locality) !== REGION_SLUG) {
         return res.status(400).json({ error: `This node only accepts reports for locality "${REGION}"` });
       }
-      const result = await createReport({ location, damage, description, photoUrl, state, city, locality, lat, lng, sourceDeviceId });
-      res.status(201).json(result);
+      const result = await createReport({ location, damage, description, photoUrl, state, city, locality, lat, lng, sourceDeviceId, severity, cvDetection });
+      res.status(result.merged ? 200 : 201).json(result);
+    } catch (err) { next(err); }
+  });
+
+  // Idempotent post-failover event replay endpoint called by the gateway once this node recovers
+  app.post('/reports/replay', async (req, res, next) => {
+    try {
+      const { report } = req.body || {};
+      if (!report || slugify(report.locality) !== REGION_SLUG) {
+        return res.status(400).json({ error: `Replay payload locality must match "${REGION}"` });
+      }
+      const result = await upsertReplayedReport(report);
+      res.json(result);
     } catch (err) { next(err); }
   });
 

@@ -1,37 +1,35 @@
-import rateLimit from 'express-rate-limit';
+import { createSlidingWindowLimiter } from '../lib/rateLimiter.js';
 
 /**
- * Strict schema validation and rate limiting for RoadGuard endpoints.
+ * Strict schema validation and Redis-backed distributed sliding-window
+ * rate limiting for RoadGuard endpoints (with automatic in-memory fallback).
  */
 
-// Rate Limiter for public report submissions (anti-spam / abuse prevention)
-export const reportSubmitLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'test' ? 10000 : 60,
-  message: { error: 'Too many reports submitted from this IP, please try again later.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
-});
-
-// Rate Limiter for mobile telemetry ingestion
-export const mobileIngestLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 minute
-  max: process.env.NODE_ENV === 'test' ? 10000 : 120,
-  message: { error: 'Rate limit exceeded for telemetry ingestion.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
-});
-
-// Rate Limiter for auth login attempts
-export const authLimiter = rateLimit({
+// Distributed Sliding-Window Rate Limiter for public report submissions (60 req / 15m)
+export const reportSubmitLimiter = createSlidingWindowLimiter({
+  name: 'reports_submit',
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'test' ? 10000 : 15,
+  max: 60,
+  message: { error: 'Too many reports submitted from this IP, please try again later.' },
+  skip: (req) => process.env.NODE_ENV === 'test' && req.headers['x-test-rate-limit'] !== '1',
+});
+
+// Distributed Sliding-Window Rate Limiter for mobile telemetry ingestion (120 req / 1m)
+export const mobileIngestLimiter = createSlidingWindowLimiter({
+  name: 'mobile_ingest',
+  windowMs: 1 * 60 * 1000,
+  max: 120,
+  message: { error: 'Rate limit exceeded for telemetry ingestion.' },
+  skip: (req) => process.env.NODE_ENV === 'test' && req.headers['x-test-rate-limit'] !== '1',
+});
+
+// Distributed Sliding-Window Rate Limiter for auth login attempts (15 req / 15m)
+export const authLimiter = createSlidingWindowLimiter({
+  name: 'auth_login',
+  windowMs: 15 * 60 * 1000,
+  max: 15,
   message: { error: 'Too many login attempts, please try again later.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: (req) => process.env.NODE_ENV === 'test' && req.headers['x-test-rate-limit'] !== '1',
 });
 
 /**
@@ -102,5 +100,22 @@ export function validateMobileDetectionPayload(req, res, next) {
     return res.status(400).json({ error: 'location.accuracy must be a non-negative number' });
   }
 
+  next();
+}
+
+/**
+ * Validate repair crew claim body.
+ */
+export function validateClaimPayload(req, res, next) {
+  const { crewId, expectedVersion } = req.body || {};
+  if (!crewId || typeof crewId !== 'string' || !crewId.trim()) {
+    return res.status(400).json({ error: 'crewId is required and must be a non-empty string' });
+  }
+  if (crewId.trim().length > 64) {
+    return res.status(400).json({ error: 'crewId exceeds maximum length of 64 characters' });
+  }
+  if (expectedVersion !== undefined && (!Number.isInteger(Number(expectedVersion)) || Number(expectedVersion) < 1)) {
+    return res.status(400).json({ error: 'expectedVersion must be a positive integer' });
+  }
   next();
 }

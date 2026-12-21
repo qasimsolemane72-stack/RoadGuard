@@ -1,5 +1,14 @@
 import { Router } from 'express';
-import { NODE_REGISTRY } from '../nodeRegistry.js';
+import { NODE_REGISTRY, localityNodeFor } from '../nodeRegistry.js';
+import { requireAuth } from '../middleware/auth.js';
+import { getRedisStatus } from '../lib/redisClient.js';
+import { getCacheMetrics } from '../lib/localityCache.js';
+import { getDedupeConfig } from '../lib/geoDedupe.js';
+import {
+  getReconciliationSummary,
+  getPendingEventsForLocality,
+  markEventsReplayed,
+} from '../lib/reconciliationLog.js';
 
 const router = Router();
 
@@ -19,8 +28,7 @@ async function pingNode(url) {
   }
 }
 
-// GET /api/topology — the actual proof for a demo: which nodes exist, which
-// are alive right now, and how many requests each has handled.
+// GET /api/topology — live node health + Redis, cache, dedupe, and failover reconciliation status
 router.get('/', async (_req, res) => {
   const tiers = ['localities', 'cities', 'states'];
   const result = {};
@@ -32,7 +40,63 @@ router.get('/', async (_req, res) => {
     );
   }
 
+  const dedupe = getDedupeConfig();
+  result.infrastructure = {
+    redis: getRedisStatus(),
+    cache: getCacheMetrics(),
+    dedupe: {
+      radiusMeters: dedupe.radiusMeters,
+      windowSec: Math.round(dedupe.windowMs / 1000),
+    },
+  };
+  result.reconciliation = getReconciliationSummary();
+
   res.json(result);
+});
+
+// POST /api/topology/reconcile/:localitySlug — replays pending failover writes once node recovers
+router.post('/reconcile/:localitySlug', requireAuth, async (req, res) => {
+  const { localitySlug } = req.params;
+  const targetNode = localityNodeFor(localitySlug);
+  if (!targetNode) {
+    return res.status(404).json({ error: `No dedicated locality node registered for "${localitySlug}".` });
+  }
+
+  const pending = getPendingEventsForLocality(localitySlug);
+  if (pending.length === 0) {
+    return res.json({ localitySlug, replayed: 0, remaining: 0, targetNode });
+  }
+
+  const replayedIds = [];
+  const failures = [];
+
+  for (const evt of pending) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      const resp = await fetch(`${targetNode}/reports/replay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventId: evt.id, report: evt.payload }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (resp.ok) replayedIds.push(evt.id);
+      else failures.push({ eventId: evt.id, status: resp.status });
+    } catch (err) {
+      failures.push({ eventId: evt.id, error: err.message });
+      break;
+    }
+  }
+
+  const replayedCount = markEventsReplayed(replayedIds);
+  res.json({
+    localitySlug,
+    targetNode,
+    replayed: replayedCount,
+    remaining: pending.length - replayedCount,
+    failures,
+  });
 });
 
 export default router;

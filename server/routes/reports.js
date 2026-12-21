@@ -1,25 +1,81 @@
 import { Router } from 'express';
+import { performance } from 'node:perf_hooks';
 import { requireAuth } from '../middleware/auth.js';
 import { upload } from '../upload.js';
-import { listReports, getReportById, createReport, advanceReportStatus, deleteReport, createOrMergeMobileDetection } from '../reportsRepo.js';
+import {
+  listReports,
+  getReportById,
+  createReport,
+  advanceReportStatus,
+  claimReport,
+  deleteReport,
+  createOrMergeMobileDetection,
+  ConflictError,
+} from '../reportsRepo.js';
 import { filterReports } from '../lib/filterReports.js';
 import { localityNodeFor, cityNodeFor, stateNodeFor } from '../nodeRegistry.js';
-import { reportSubmitLimiter, mobileIngestLimiter, validateReportPayload, validateMobileDetectionPayload } from '../middleware/validation.js';
+import {
+  reportSubmitLimiter,
+  mobileIngestLimiter,
+  validateReportPayload,
+  validateMobileDetectionPayload,
+  validateClaimPayload,
+} from '../middleware/validation.js';
 import { detectRoadDefect } from '../lib/cvInference.js';
+import { cacheScopeForQuery, getCachedReports, setCachedReports } from '../lib/localityCache.js';
+import { getIdempotentResponse, saveIdempotentResponse } from '../lib/idempotency.js';
+import { recordFailoverEvent } from '../lib/reconciliationLog.js';
 
 /**
- * This is the GATEWAY's view of /api/reports. For any locality/city/state
- * that has a dedicated node registered (see server/nodeRegistry.js), the
- * gateway forwards to that node instead of touching Firestore itself —
- * that node absorbs the read/write load for its own region. Anything not
- * yet registered falls back to being handled centrally, so the system
- * degrades gracefully instead of failing for un-onboarded regions.
+ * Gateway router for /api/reports with:
+ *   1. Hot locality read caching (O(1) generation-versioned Redis/memory TTL)
+ *   2. Distributed sliding-window rate limiting
+ *   3. Spatial-temporal pothole deduplication (15m / 60s window)
+ *   4. Idempotency-Key replay protection on mutating writes
+ *   5. Optimistic locking (version / If-Match / ETag) preventing double-dispatch
+ *   6. Automatic regional-node failover to Firestore central fallback + outbox log
  */
 
-async function forwardJson(url, path, options) {
-  const res = await fetch(`${url}${path}`, options);
-  const body = await res.json().catch(() => ({}));
-  return { status: res.status, body };
+const NODE_TIMEOUT_MS = Number(process.env.NODE_FORWARD_TIMEOUT_MS || 1500);
+
+async function forwardJson(url, path, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${url}${path}`, { ...options, signal: controller.signal });
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, body };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function parseExpectedVersion(req) {
+  const bodyVal = req.body?.expectedVersion;
+  if (bodyVal !== undefined && bodyVal !== null && bodyVal !== '') {
+    const n = Number(bodyVal);
+    return Number.isInteger(n) && n >= 1 ? n : undefined;
+  }
+  const ifMatch = req.headers['if-match'];
+  if (ifMatch) {
+    const cleaned = String(ifMatch).replace(/^W\//i, '').replace(/"/g, '').trim();
+    const n = Number(cleaned);
+    return Number.isInteger(n) && n >= 1 ? n : undefined;
+  }
+  return undefined;
+}
+
+function handleConflict(res, err) {
+  if (err instanceof ConflictError || err?.status === 409) {
+    return res.status(409).json({
+      error: err.message,
+      code: err.code || 'VERSION_CONFLICT',
+      currentVersion: err.currentVersion,
+      currentStatus: err.currentStatus,
+      assignedCrewId: err.assignedCrewId ?? null,
+    });
+  }
+  return null;
 }
 
 export default function reportsRouter(io) {
@@ -30,22 +86,50 @@ export default function reportsRouter(io) {
     try {
       const { search = '', severity = 'all', status = 'all', locality, city, state } = req.query;
       const filters = { search, severity, status };
+      const scope = cacheScopeForQuery({ locality, city, state });
+
+      // 1. Check hot locality read cache first
+      const cached = await getCachedReports({ scope, filters });
+      if (cached.hit) {
+        res.setHeader('X-Cache', 'HIT');
+        res.setHeader('X-Cache-Store', cached.store);
+        return res.json(cached.payload);
+      }
 
       const localityNode = locality && localityNodeFor(locality);
       const cityNode = !localityNode && city && cityNodeFor(city);
       const stateNode = !localityNode && !cityNode && state && stateNodeFor(state);
       const node = localityNode || cityNode || stateNode;
 
+      let payload;
       if (node) {
-        const { status: code, body } = await forwardJson(node, '/reports');
-        if (code >= 400) return res.status(code).json(body);
-        return res.json({ reports: filterReports(body.reports || [], filters), servedBy: node });
+        const t0 = performance.now();
+        try {
+          const { status: code, body } = await forwardJson(node, '/reports');
+          if (code >= 400) return res.status(code).json(body);
+          payload = { reports: filterReports(body.reports || [], filters), servedBy: node };
+        } catch {
+          // Automatic failover to central Firestore query when regional node is down
+          const failoverMs = performance.now() - t0;
+          const reports = await listReports({ ...filters, locality, city, state });
+          res.setHeader('X-Failover', 'true');
+          payload = {
+            reports,
+            servedBy: 'gateway-central-fallback',
+            failover: true,
+            failoverLatencyMs: Number(failoverMs.toFixed(2)),
+          };
+        }
+      } else {
+        const reports = await listReports({ ...filters, locality, city, state });
+        payload = { reports };
       }
 
-      // No dedicated node for this region (or a global/unscoped query) —
-      // handle centrally via the collectionGroup query across every shard.
-      const reports = await listReports(filters);
-      res.json({ reports });
+      const saved = await setCachedReports({ key: cached.key, payload });
+      res.setHeader('X-Cache', 'MISS');
+      res.setHeader('X-Cache-Store', saved.store);
+      res.setHeader('X-Cache-TTL', String(saved.ttlSec));
+      res.json(payload);
     } catch (err) { next(err); }
   });
 
@@ -53,14 +137,23 @@ export default function reportsRouter(io) {
     try {
       const report = await getReportById(req.params.id);
       if (!report) return res.status(404).json({ error: 'Report not found' });
+      res.setHeader('ETag', `"${report.version ?? 1}"`);
       res.json({ report });
     } catch (err) { next(err); }
   });
 
-  // POST /api/reports  (multipart/form-data: location, damage, description, photo,
-  // state, city, locality, lat, lng, sourceDeviceId)
+  // POST /api/reports
   router.post('/', reportSubmitLimiter, upload.single('photo'), validateReportPayload, async (req, res, next) => {
     try {
+      const idempotencyKey = req.headers['idempotency-key'];
+      if (idempotencyKey) {
+        const replay = await getIdempotentResponse('create_report', idempotencyKey);
+        if (replay) {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(replay.status).json(replay.body);
+        }
+      }
+
       const { location, damage, description = '', state, city, locality, lat, lng, sourceDeviceId, severity } = req.body || {};
 
       let cvDetection = null;
@@ -89,36 +182,74 @@ export default function reportsRouter(io) {
       const node = localityNodeFor(locality);
       let result;
       let servedBy = 'gateway (no dedicated node for this locality)';
+      let failover = false;
 
       if (node) {
-        const { status: code, body } = await forwardJson(node, '/reports', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (code >= 400) return res.status(code).json(body);
-        result = body;
-        servedBy = node;
+        const t0 = performance.now();
+        try {
+          const { status: code, body } = await forwardJson(node, '/reports', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (code >= 400) return res.status(code).json(body);
+          result = body;
+          servedBy = node;
+        } catch (err) {
+          // Regional node outage: fail over immediately to central Firestore and record outbox event
+          const failoverLatencyMs = performance.now() - t0;
+          failover = true;
+          result = await createReport(payload);
+          servedBy = 'gateway-central-fallback';
+          res.setHeader('X-Failover', 'true');
+          recordFailoverEvent({
+            eventType: result.merged ? 'REPORT_DEDUP_MERGED' : 'REPORT_CREATED',
+            targetNode: node,
+            locality: result.report.locality || locality,
+            reportId: result.report.id,
+            version: result.report.version,
+            failoverLatencyMs,
+            reason: err?.name === 'AbortError' ? 'node_timeout' : 'node_unreachable',
+            payload: result.report,
+          });
+        }
       } else {
         result = await createReport(payload);
       }
 
-      io.emit('report:created', result.report);
-      io.emit('activity:created', result.activityEntry);
-      if (result.notification) io.emit('notification:created', result.notification);
+      if (result.merged) {
+        io.emit('report:updated', result.report);
+      } else {
+        io.emit('report:created', result.report);
+        if (result.activityEntry) io.emit('activity:created', result.activityEntry);
+        if (result.notification) io.emit('notification:created', result.notification);
+      }
 
-      res.status(201).json({ ...result, servedBy });
+      const statusCode = result.merged ? 200 : 201;
+      const responseBody = { ...result, servedBy, ...(failover ? { failover: true } : {}) };
+      res.setHeader('ETag', `"${result.report?.version ?? 1}"`);
+
+      if (idempotencyKey) {
+        await saveIdempotentResponse('create_report', idempotencyKey, statusCode, responseBody);
+      }
+
+      res.status(statusCode).json(responseBody);
     } catch (err) { next(err); }
   });
 
-  // POST /api/reports/mobile-detection — ingestion endpoint for phone/edge
-  // devices (see architecture PDF §4.1 for the payload shape). Runs spatial
-  // dedupe before deciding whether to create a new report or merge into an
-  // existing one.
+  // POST /api/reports/mobile-detection — spatial-temporal dedupe + idempotency
   router.post('/mobile-detection', mobileIngestLimiter, validateMobileDetectionPayload, async (req, res, next) => {
     try {
-      const { deviceId, timestamp, location, detection, telemetry } = req.body || {};
+      const idempotencyKey = req.headers['idempotency-key'];
+      if (idempotencyKey) {
+        const replay = await getIdempotentResponse('mobile_detection', idempotencyKey);
+        if (replay) {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(replay.status).json(replay.body);
+        }
+      }
 
+      const { deviceId, timestamp, location, detection, telemetry } = req.body || {};
       const result = await createOrMergeMobileDetection({ deviceId, timestamp, location, detection, telemetry });
 
       if (result.merged) {
@@ -129,24 +260,75 @@ export default function reportsRouter(io) {
         if (result.notification) io.emit('notification:created', result.notification);
       }
 
-      res.status(result.merged ? 200 : 201).json({
+      const statusCode = result.merged ? 200 : 201;
+      const responseBody = {
         status: result.merged ? 'merged' : 'created',
+        deduplicated: Boolean(result.merged),
+        dedupeStore: result.dedupeStore,
         reportId: result.report.id,
         report: result.report,
-      });
+      };
+      res.setHeader('ETag', `"${result.report?.version ?? 1}"`);
+
+      if (idempotencyKey) {
+        await saveIdempotentResponse('mobile_detection', idempotencyKey, statusCode, responseBody);
+      }
+
+      res.status(statusCode).json(responseBody);
     } catch (err) { next(err); }
   });
 
-  // PATCH /api/reports/:id/advance
-  router.patch('/:id/advance', requireAuth, async (req, res, next) => {
+  // POST /api/reports/:id/claim — atomic repair crew claim (prevents double-dispatch)
+  router.post('/:id/claim', requireAuth, validateClaimPayload, async (req, res, next) => {
     try {
-      const result = await advanceReportStatus(req.params.id);
+      const idempotencyKey = req.headers['idempotency-key'];
+      if (idempotencyKey) {
+        const replay = await getIdempotentResponse(`claim_${req.params.id}`, idempotencyKey);
+        if (replay) {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(replay.status).json(replay.body);
+        }
+      }
+
+      const expectedVersion = parseExpectedVersion(req);
+      const result = await claimReport(req.params.id, {
+        crewId: req.body.crewId,
+        expectedVersion,
+      });
       if (!result) return res.status(404).json({ error: 'Report not found' });
 
       io.emit('report:updated', result.report);
       io.emit('activity:created', result.activityEntry);
+      res.setHeader('ETag', `"${result.report.version}"`);
+
+      if (idempotencyKey) {
+        await saveIdempotentResponse(`claim_${req.params.id}`, idempotencyKey, 200, result);
+      }
       res.json(result);
-    } catch (err) { next(err); }
+    } catch (err) {
+      if (handleConflict(res, err)) return;
+      next(err);
+    }
+  });
+
+  // PATCH /api/reports/:id/advance — atomic optimistic-locking state transition
+  router.patch('/:id/advance', requireAuth, async (req, res, next) => {
+    try {
+      const expectedVersion = parseExpectedVersion(req);
+      const result = await advanceReportStatus(req.params.id, {
+        expectedVersion,
+        crewId: req.body?.crewId,
+      });
+      if (!result) return res.status(404).json({ error: 'Report not found' });
+
+      io.emit('report:updated', result.report);
+      io.emit('activity:created', result.activityEntry);
+      res.setHeader('ETag', `"${result.report.version}"`);
+      res.json(result);
+    } catch (err) {
+      if (handleConflict(res, err)) return;
+      next(err);
+    }
   });
 
   // DELETE /api/reports/:id

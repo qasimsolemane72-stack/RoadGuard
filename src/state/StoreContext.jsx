@@ -236,27 +236,64 @@ export function StoreProvider({ children }) {
 
   // ---- actions: real backend calls ----
   const submitReport = useCallback(async (payload) => {
-    const { report, activityEntry, notification } = await api.submitReport(payload);
-    dispatch({ type: 'REPORT_CREATED', report });
-    dispatch({ type: 'ACTIVITY_CREATED', entry: activityEntry });
+    const res = await api.submitReport(payload);
+    const { report, activityEntry, notification, merged } = res;
+    dispatch({ type: merged ? 'REPORT_UPDATED' : 'REPORT_CREATED', report });
+    if (activityEntry) dispatch({ type: 'ACTIVITY_CREATED', entry: activityEntry });
     if (notification) dispatch({ type: 'NOTIFICATION_CREATED', notification });
     dispatch({ type: 'CLOSE_MODAL' });
-    dispatch({ type: 'SHOW_TOAST', message: '✓ Road damage report submitted' });
+    dispatch({
+      type: 'SHOW_TOAST',
+      message: merged
+        ? `↻ Deduplicated onto #${report.id} (confidence ×${report.confidenceCount || 1})`
+        : '✓ Road damage report submitted',
+    });
     return report;
   }, []);
 
-  const advanceReportStatus = useCallback(async (id) => {
+  const refreshReports = useCallback(async () => {
     try {
-      const { report } = await api.advanceReport(id);
+      const { reports } = await api.getReports();
+      dispatch({ type: 'HYDRATE', payload: { reports } });
+    } catch {
+      // Keep current state if refresh fails transiently
+    }
+  }, []);
+
+  const advanceReportStatus = useCallback(async (id) => {
+    const existing = state.reports.find((r) => r.id === id);
+    try {
+      const { report } = await api.advanceReport(id, existing?.version);
       dispatch({ type: 'REPORT_UPDATED', report });
       dispatch({
         type: 'SHOW_TOAST',
-        message: report.status === 'resolved' ? `✓ ${report.id} marked resolved` : `Moved ${report.id} to ${statusLabel(report.status)}`,
+        message: report.status === 'resolved' ? `✓ ${report.id} marked resolved` : `Moved ${report.id} to ${statusLabel(report.status)} (v${report.version || 1})`,
       });
     } catch (err) {
-      dispatch({ type: 'SHOW_TOAST', message: `⚠ ${err.message}` });
+      if (err.status === 409) {
+        await refreshReports();
+        dispatch({ type: 'SHOW_TOAST', message: `⚠ Version conflict prevented overwrite — refreshed latest state.` });
+      } else {
+        dispatch({ type: 'SHOW_TOAST', message: `⚠ ${err.message}` });
+      }
     }
-  }, []);
+  }, [state.reports, refreshReports]);
+
+  const claimReportTicket = useCallback(async (id, crewId = 'F-01') => {
+    const existing = state.reports.find((r) => r.id === id);
+    try {
+      const { report } = await api.claimReport(id, crewId, existing?.version);
+      dispatch({ type: 'REPORT_UPDATED', report });
+      dispatch({ type: 'SHOW_TOAST', message: `✓ Crew ${crewId} claimed #${report.id} (v${report.version || 1})` });
+    } catch (err) {
+      if (err.status === 409) {
+        await refreshReports();
+        dispatch({ type: 'SHOW_TOAST', message: `⚠ ${err.message}` });
+      } else {
+        dispatch({ type: 'SHOW_TOAST', message: `⚠ ${err.message}` });
+      }
+    }
+  }, [state.reports, refreshReports]);
 
   const markAllRead = useCallback(async () => {
     try {
@@ -309,6 +346,7 @@ export function StoreProvider({ children }) {
     setMapPopover,
     submitReport,
     advanceReportStatus,
+    claimReportTicket,
     markAllRead,
     advanceWorkflow,
     cycleFleetStatus,
@@ -319,7 +357,7 @@ export function StoreProvider({ children }) {
     globalSearchSubmit,
   }), [
     navigate, openModal, closeModal, showToast, clearToast, setMapPopover,
-    submitReport, advanceReportStatus, markAllRead, advanceWorkflow,
+    submitReport, advanceReportStatus, claimReportTicket, markAllRead, advanceWorkflow,
     cycleFleetStatus, updateSettings, saveSettings, setReportSearch,
     setReportFilter, globalSearchSubmit,
   ]);

@@ -17,11 +17,11 @@ export function buildSeed({ adminUsername, adminPassword }) {
     ],
 
     reports: [
-      { id: 'RG-1028', location: 'Main St & 5th Ave', damage: 'Deep Pothole', severity: 'critical', score: 96, status: 'open', x: 42, y: 25, created: now - 2 * HOUR, description: '', photoUrl: null },
-      { id: 'RG-1027', location: 'Riverside Ave', damage: 'Surface Collapse', severity: 'critical', score: 93, status: 'assigned', x: 61, y: 53, created: now - 3 * HOUR, description: '', photoUrl: null },
-      { id: 'RG-1026', location: 'Oak Street', damage: 'Large Crack', severity: 'moderate', score: 87, status: 'repair', x: 30, y: 64, created: now - 25 * HOUR, description: '', photoUrl: null },
-      { id: 'RG-1025', location: 'Pine Road', damage: 'Patch Needed', severity: 'moderate', score: 82, status: 'open', x: 80, y: 67, created: now - 30 * HOUR, description: '', photoUrl: null },
-      { id: 'RG-1024', location: 'Maple Ave', damage: 'Minor Crack', severity: 'minor', score: 76, status: 'resolved', x: 76, y: 25, created: now - 34 * HOUR, description: '', photoUrl: null },
+      { id: 'RG-1028', location: 'Main St & 5th Ave', damage: 'Deep Pothole', severity: 'critical', score: 96, status: 'open', version: 1, confidenceCount: 1, assignedCrewId: null, claimedAt: null, updatedAt: now - 2 * HOUR, x: 42, y: 25, created: now - 2 * HOUR, description: '', photoUrl: null },
+      { id: 'RG-1027', location: 'Riverside Ave', damage: 'Surface Collapse', severity: 'critical', score: 93, status: 'assigned', version: 2, confidenceCount: 3, assignedCrewId: 'F-01', claimedAt: now - 2.5 * HOUR, updatedAt: now - 2.5 * HOUR, x: 61, y: 53, created: now - 3 * HOUR, description: '', photoUrl: null },
+      { id: 'RG-1026', location: 'Oak Street', damage: 'Large Crack', severity: 'moderate', score: 87, status: 'repair', version: 3, confidenceCount: 2, assignedCrewId: 'IU-03', claimedAt: now - 20 * HOUR, updatedAt: now - 12 * HOUR, x: 30, y: 64, created: now - 25 * HOUR, description: '', photoUrl: null },
+      { id: 'RG-1025', location: 'Pine Road', damage: 'Patch Needed', severity: 'moderate', score: 82, status: 'open', version: 1, confidenceCount: 1, assignedCrewId: null, claimedAt: null, updatedAt: now - 30 * HOUR, x: 80, y: 67, created: now - 30 * HOUR, description: '', photoUrl: null },
+      { id: 'RG-1024', location: 'Maple Ave', damage: 'Minor Crack', severity: 'minor', score: 76, status: 'resolved', version: 4, confidenceCount: 1, assignedCrewId: 'F-01', claimedAt: now - 33 * HOUR, updatedAt: now - 28 * HOUR, x: 76, y: 25, created: now - 34 * HOUR, description: '', photoUrl: null },
     ],
 
     activity: [
