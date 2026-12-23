@@ -1,27 +1,27 @@
 # RoadGuard: Distributed Municipal Road Intelligence & 3D V2I Digital Twin
 
-[![Node.js Version](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x%20%7C%2024.x-339933?logo=node.js)](https://nodejs.org)
+[![Node.js LTS](https://img.shields.io/badge/Node.js-22.x%20%7C%2024.x%20LTS-339933?logo=node.js)](https://nodejs.org)
 [![React Version](https://img.shields.io/badge/React-19.2-61DAFB?logo=react)](https://react.dev)
 [![Redis 7](https://img.shields.io/badge/Redis-7%20Lua%20%7C%20GEO%20%7C%20Cache-DC382D?logo=redis)](https://redis.io)
-[![Backend Coverage](https://img.shields.io/badge/Coverage-77.9%25%20lines-22c55e)](#6-automated-verification-benchmarks--chaos-proof)
-[![Security Audit](https://img.shields.io/badge/Audit-0%20high%20%2F%20critical-10b981)](.github/workflows/ci.yml)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Swagger-85EA2D?logo=openapiinitiative)](docs/openapi.yaml)
 [![Three.js WebGL](https://img.shields.io/badge/Three.js-3D%20Holo--Twin-00F0FF?logo=threedotjs)](https://threejs.org)
 [![Docker Support](https://img.shields.io/badge/Docker-Standard%20%26%20Decentralized-2496ED?logo=docker)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **CI & Demo Status:** Multi-version lint, `npm audit --audit-level=high`, coverage (`node --test --experimental-test-coverage`), Vitest smoke tests, and Vite build run via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Deploy directly using [`vercel.json`](vercel.json) + [`railway.json`](railway.json) with **⚡ 1-Click Demo Access** (sandboxed, pre-seeded Kolkata telemetry + 3D Google Maps Digital Twin).
+> **CI Pipeline:** Automated `oxlint`, `npm audit --audit-level=high`, backend coverage (`node --test --experimental-test-coverage`), Vitest smoke tests, and Vite production build run on **Node.js 22.x & 24.x LTS** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). *(Once pushed to GitHub, paste `[![CI](https://github.com/<owner>/<repo>/actions/workflows/ci.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/ci.yml)` above to display the live status badge — no static coverage/audit strings are hardcoded as badges.)*
 
-**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **ESP32/SAE J2735 OBU telemetry** (`POST /api/telemetry/obu`), **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, **OpenAPI 3.1 / Swagger UI (`/api/docs`)**, **`pino` JSON tracing (`X-Request-ID`)**, **Prometheus `/metrics`**, RDD2022 computer-vision hazard classification, a **Three.js WebGL holographic road projection aligned 1:1 over Web Mercator map tiles**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **ESP32/SAE J2735 OBU telemetry** (`POST /api/telemetry/obu`), **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, **OpenAPI 3.1 / Swagger UI (`/api/docs`)**, **`pino` JSON tracing (`X-Request-ID`)**, **Prometheus `/metrics`**, RDD2022 computer-vision hazard classification, a **Three.js WebGL holographic road projection aligned 1:1 over ToS-compliant Web Mercator map tiles (Esri ArcGIS)**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
 
 ![RoadGuard 18-Second Live Walkthrough Demo](docs/screenshots/roadguard-demo.gif)
 
 - **2-Minute Narrated Walkthrough:** Follow the shot list in [DEMO_WALKTHROUGH_SCRIPT.md](docs/DEMO_WALKTHROUGH_SCRIPT.md) (Live 3D Holo-Twin → `200`/`409` Concurrency Proof → `X-Failover` Outbox Replay → SUMO Impact).
-- **3D Digital Twin Snapshot:** [Google Satellite Holographic View](docs/screenshots/digital-twin-holo.png)
+- **3D Digital Twin Snapshot:** [Esri Satellite Holographic View](docs/screenshots/digital-twin-holo.png)
 
 ---
 
 ## 1. System Architecture
+
+*(All reproducible load-test latencies and throughput metrics are maintained exclusively in Section 6 & [`benchmarks/results.md`](benchmarks/results.md) as the single source of truth.)*
 
 ```
                     ┌────────────────────────────────────────────────────────┐
@@ -43,17 +43,17 @@
               ┌─────────────┴──────────┐        │      ┌─────────────┴──────────┐
               ▼                        ▼        │      ▼                        ▼
      [ Locality: Ballygunge ] [ Locality: Salt Lake ]  │ [ Locality: Shibpur ]  │
-     (Port 4101 | p50: 3.5ms) (Port 4102 | p50: 3.6ms) │ (Port 4103 | p50: 3.5ms)│
+     (Port 4101 · Read/Write) (Port 4102 · Read/Write) │ (Port 4103 · R/W)      │
               │                        │        │      │                        │
               └─────────────┬──────────┘        │      └─────────────┬──────────┘
                             ▼                   │                    ▼
                  [ City Node: Kolkata ]         │          [ City Node: Howrah ]
-                 (Port 4201 | p50: 6.0ms)       │          (Port 4202 | p50: 6.1ms)
+                 (Port 4201 · Rollup)           │          (Port 4202 · Rollup)
                             │                   │                    │
                             └─────────────┬─────┴────────────────────┘
                                           ▼
                              [ State Node: West Bengal ]
-                             (Port 4301 | p50: 9.1ms)
+                             (Port 4301 · Aggregator)
                                           │
                         ┌─────────────────┴──────────────────┐
                         ▼                                    ▼
@@ -88,7 +88,7 @@
 ## 3. 60-Second Quickstart
 
 ### Prerequisites
-- Node.js 20.x, 22.x, or 24.x
+- Node.js **22.x or 24.x (LTS)**
 - npm 10.x or higher
 
 ### Local Development
@@ -118,6 +118,7 @@ npm run dev:full
    - Set `NODE_ENV=production`, `ENABLE_DEMO_LOGIN=true`, `JWT_SECRET` (32+ chars), `ADMIN_PASSWORD` (unique strong secret), `CORS_ORIGIN` (comma-separated frontend origins), and optional `REDIS_URL`.
 2. **Frontend on [Vercel](https://vercel.com)** (`vercel.json` configured for Vite SPA):
    - Set `VITE_BACKEND_URL`, `VITE_API_BASE_URL` (`.../api`), and `VITE_SOCKET_URL` to your Railway backend URL.
+   - Optionally set `VITE_GOOGLE_MAPS_API_KEY` to enable the official Google Map Tiles API session endpoint (otherwise defaults to ToS-compliant CartoDB / Esri tiles).
 
 ### Docker Compose (Standard & 6-Node Decentralized Mesh + Redis 7)
 ```bash
@@ -140,7 +141,12 @@ Verify live node health, Redis state, cache hit rate, and failover outbox under 
 | **Municipal Admin** | All crew operations plus report deletion (`DELETE /api/reports/:id`), workflow progression, settings updates, and post-failover reconciliation replay (`POST /api/topology/reconcile/:localitySlug`). | Bearer JWT required (`expiresIn: '12h'`; stateless token expiry — clients re-authenticate on `401`). Production startup rejects default `ADMIN_PASSWORD` or short `JWT_SECRET`. |
 
 - **HTTP Hardening:** `helmet` (security headers + CSP tuned for `/api/docs`) and strict comma-separated `CORS_ORIGIN` allowlists exposing observability headers (`X-Request-ID`, `X-Cache`, `X-Failover`, `ETag`, `RateLimit-Remaining`, `Retry-After`).
-- **Map Tiles & Demo Safety:** The 3D Holo-Twin renders Web Mercator tiles from `mt0..mt3.google.com/vt/lyrs=m|y` layered with real OSM Overpass road/building vectors (`overpass.private.coffee` → `overpass.kumi.systems` → `maps.mail.ru`, cached in `sessionStorage`) and OSRM street centerlines. For public demos without Google Cloud credentials, the backend runs an isolated `InMemoryFirestore` sandbox resettable via `npm --prefix server run seed:reset`; set `ENABLE_DEMO_LOGIN=false` to disable demo access.
+- **ToS-Compliant Map Tiles & Demo Safety:** The 3D Holo-Twin uses standard Web Mercator (`EPSG:3857`) **Esri ArcGIS** slippy tiles (`{z}/{y}/{x}`, zero API key, zero watermark) with visible corner attribution (`© Esri · © OpenStreetMap contributors`):
+  - **Holo-Dark:** Esri World Dark Gray Canvas (`server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`)
+  - **Satellite:** Esri World Imagery (`server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`)
+  - **Roads:** Esri World Street Map (`server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`)
+  - *(CartoDB public tiles now return `"API KEY REQUIRED"` watermarks without an API key, so Esri is used out-of-the-box. Optional official Google Map Tiles API session via `tile.googleapis.com` is gated behind `VITE_GOOGLE_MAPS_API_KEY`.)*
+  - Road/building vector overlays come from OSM Overpass mirrors (`overpass.private.coffee` → `overpass.kumi.systems` → `maps.mail.ru`, cached in `sessionStorage`) and OSRM street centerlines. For public demos without Google Cloud credentials, the backend runs an isolated `InMemoryFirestore` sandbox resettable via `npm --prefix server run seed:reset`; set `ENABLE_DEMO_LOGIN=false` to disable demo access.
 
 ---
 
@@ -150,17 +156,18 @@ RoadGuard includes **65 automated tests** (53 backend unit/integration + 12 fron
 
 ```bash
 npm run test:all                        # Run backend + frontend test suites
-npm --prefix server run test:coverage   # Backend coverage (77.9% lines)
+npm --prefix server run test:coverage   # Run backend coverage report
 npm run lint                            # oxlint static analysis
 npm run build                           # Vite production bundle check
-npm run benchmark                       # k6 (benchmarks/loadtest.js) or native 200-VU benchmark
+npm run benchmark                       # k6 (benchmarks/loadtest.js) or native 100-VU runner
 npm run demo:chaos                      # 5-step regional outage -> X-Failover -> replay proof
 ```
 
-- **Measured Load Results (200 concurrent workers, 0.00% errors):**
-  - `GET /api/reports` (`X-Cache: HIT`): **3,541.5 RPS** (p50 `31.67 ms`, p95 `131.15 ms`)
-  - `GET /api/reports?search=...` (`X-Cache: MISS`): **3,137.7 RPS** (p50 `26.20 ms`, p95 `43.86 ms`)
-  - `POST /api/reports` (`Idempotency-Key`): **1,757.8 RPS** (p50 `21.35 ms`, p95 `43.95 ms`)
+- **Apples-to-Apples Load Results** (`GET /api/reports?locality=park-street`, identical `2,835`-byte payload, `100` concurrent workers, `1,000` reqs/phase, `SIMULATED_DB_READ_DELAY_MS=20`, warmed keep-alive pool, **0.00% errors**):
+  - `X-Cache: HIT`: **2,494.1 RPS** — p50 **`37.37 ms`**, p95 **`61.05 ms`**, p99 `97.52 ms`
+  - `X-Cache: MISS` (`X-Bypass-Cache: 1`): **1,879.7 RPS** — p50 **`54.28 ms`**, p95 **`65.06 ms`**, p99 `68.33 ms`
+  - `POST /api/reports` (`Idempotency-Key`, 50 concurrent, 250 reqs): **2,088.1 RPS** — p50 **`19.07 ms`**, p95 **`37.61 ms`**, p99 `39.24 ms`
+  - Cache speedup: **31.2% lower p50**, **6.2% lower p95**, **+32.7% higher RPS**.
   - Full host specs & raw output: [benchmarks/results.md](benchmarks/results.md).
 - **Chaos Failover Proof (`npm run demo:chaos`):** `5/5` checks passed in `1.54s` — 20/20 concurrent writes survived Ballygunge outage with `X-Failover: true` (`0` dropped) and reconciled 20/20 on recovery.
 - **Observability:** Structured JSON logs via `pino` with end-to-end UUID `X-Request-ID` forwarding, OpenAPI 3.1 Swagger UI at `/api/docs` ([docs/openapi.yaml](docs/openapi.yaml)), and Prometheus exposition at `/metrics` (`http_request_duration_seconds`, `redis_cache_hits_total`, `redis_cache_misses_total`, `optimistic_lock_conflicts_total`, `failover_events_total`, `obu_telemetry_events_total`).
@@ -171,13 +178,12 @@ npm run demo:chaos                      # 5-step regional outage -> X-Failover -
 ## 7. Hardware OBU, 3D Holographic Digital Twin & ITS Research
 
 - **ESP32-S3 / SAE J2735 OBU Telemetry (`POST /api/telemetry/obu`, `scripts/simulate_obu.js`):** Ingests `{ vehicleId, lat, lng, zAxisPeakG, classification: "pothole" | "speed_breaker", timestamp, signature }` packets with optional HMAC-SHA256 verification (`OBU_SIGNING_SECRET`). High-severity pothole packets (`>= 1.5g`) flow through Redis geohash deduplication and render live over Socket.IO (`obu:telemetry`) on the 3D Holo-Twin. See [IOT_HARDWARE_INTEGRATION_SPEC.md](docs/IOT_HARDWARE_INTEGRATION_SPEC.md).
-- **3D Google Maps Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`):** Web Mercator 5×5 tile projection (`Holo-Dark`, `Google Satellite`, `Google Roads`), OSRM real-road ribbons across 4 Kolkata corridors, extruded OSM building wireframes, RSU-1 radio rings, live OBU beacons, and interactive `OrbitControls` camera presets.
+- **3D Web Mercator Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`):** 5×5 Web Mercator tile projection (**Esri World Dark Gray Canvas**, **Esri World Imagery**, **Esri World Street Map**, plus optional official Google Map Tiles API via `VITE_GOOGLE_MAPS_API_KEY`), corner attribution, OSRM real-road ribbons across 4 Kolkata corridors, extruded OSM building wireframes, RSU-1 radio rings, live OBU beacons, and interactive `OrbitControls` camera presets.
 - **CV Defect Pipeline (`ai/app.py`):** FastAPI ONNX microservice trained on RDD2022 (`D00`, `D10`, `D20`, `D40`).
 - **SUMO/TraCI Digital Twin (`digital_twin/v2i_controller.py`):** Dynamic speed advisory and predictive rerouting across a 1.2 km Kolkata corridor — cutting mean travel time by **57.3%** (`205.19s → 87.65s`), max queue length by **75.6%** (`45 → 11 veh`), and emergency deceleration jolts (`>4 m/s²`) by **100.0%**. See [V2I Technical Note](docs/V2I_ROADGUARD_TECHNICAL_NOTE.md).
 
 ---
 
-## 8. Contribution & License
+## 8. License
 
-- **Contribution Note:** End-to-end architecture, geo-sharded Express/Firestore gateway, Redis concurrency/dedupe/cache layer, OpenAPI/Prometheus/`pino` observability, chaos & benchmark harnesses, ESP32 OBU ingestion pipeline, and the Three.js 3D Holographic Digital Twin were architected and implemented in this repository.
-- **License:** MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

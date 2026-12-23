@@ -212,7 +212,7 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
       expect(context.showToast).toHaveBeenCalled();
 
       fireEvent.change(screen.getByLabelText(/Select Corridor/i), { target: { value: 'howrah_bridge' } });
-      fireEvent.click(screen.getByRole('button', { name: /Google Satellite/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Satellite \(Esri\)/i }));
       fireEvent.click(screen.getByRole('button', { name: /Top-Down/i }));
       expect(screen.getByTestId('hologram-twin-mock')).toHaveTextContent('howrah_bridge | baseline | hybrid | top');
     });

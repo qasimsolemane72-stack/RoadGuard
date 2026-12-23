@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 /**
- * Reproducible Benchmark Runner (`npm run benchmark`).
+ * Reproducible Apples-to-Apples Benchmark Runner (`npm run benchmark`).
  *
  * Uses `k6 run benchmarks/loadtest.js` when `k6` is installed; otherwise spawns
- * an isolated ephemeral RoadGuard gateway and executes a real 50->200 VU
- * concurrent HTTP benchmark measuring:
- *   - Cache HIT reads (`GET /api/reports`)
- *   - Cache MISS reads (`GET /api/reports?search=miss-...`)
- *   - Idempotent writes (`POST /api/reports` with unique `Idempotency-Key`)
- *
- * Prints actual host specs (CPU, RAM, OS, Node) and writes zero fabricated numbers.
+ * an isolated ephemeral RoadGuard gateway with SIMULATED_DB_READ_DELAY_MS=20
+ * (modeling a realistic 20 ms Firestore read hop) and runs equal-concurrency,
+ * identical-endpoint & identical-payload phases:
+ *   1. GET /api/reports?locality=park-street                (X-Cache: HIT)
+ *   2. GET /api/reports?locality=park-street + X-Bypass-Cache: 1 (X-Cache: MISS)
+ *   3. POST /api/reports (unique Idempotency-Key, 50 concurrent)
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -21,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const SERVER_DIR = path.join(ROOT, 'server');
+const SIMULATED_DB_READ_DELAY_MS = Number(process.env.SIMULATED_DB_READ_DELAY_MS || 20);
+const LOCALITY = process.env.BENCH_LOCALITY || 'park-street';
 
 function hasK6() {
   const res = spawnSync('which', ['k6'], { stdio: 'ignore' });
@@ -33,12 +34,13 @@ function percentile(sorted, p) {
   return Number(sorted[Math.max(0, idx)].toFixed(2));
 }
 
-function summarize(name, samples, errors) {
+function summarize(name, samples, errors, payloadBytes) {
   const sorted = [...samples].sort((a, b) => a - b);
   const total = samples.length + errors;
   return {
     name,
     requests: total,
+    payloadBytes,
     errors,
     errorRatePct: total === 0 ? 0 : Number(((errors / total) * 100).toFixed(2)),
     p50: percentile(sorted, 50),
@@ -64,6 +66,7 @@ async function waitForHealth(url, timeoutMs = 8000) {
 async function runPhase({ name, concurrency, totalRequests, fn }) {
   const samples = [];
   let errors = 0;
+  let lastBytes = 0;
   let nextIdx = 0;
   const t0 = performance.now();
 
@@ -73,9 +76,10 @@ async function runPhase({ name, concurrency, totalRequests, fn }) {
       if (i >= totalRequests) break;
       const s0 = performance.now();
       try {
-        const ok = await fn(i);
+        const res = await fn(i);
         const dt = performance.now() - s0;
-        if (ok) samples.push(dt);
+        if (res.bytes) lastBytes = res.bytes;
+        if (res.ok) samples.push(dt);
         else errors += 1;
       } catch {
         errors += 1;
@@ -85,7 +89,7 @@ async function runPhase({ name, concurrency, totalRequests, fn }) {
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   const elapsedSec = Math.max(0.001, (performance.now() - t0) / 1000);
-  const summary = summarize(name, samples, errors);
+  const summary = summarize(name, samples, errors, lastBytes);
   return { ...summary, rps: Number(((samples.length + errors) / elapsedSec).toFixed(1)), elapsedSec: Number(elapsedSec.toFixed(2)) };
 }
 
@@ -94,7 +98,7 @@ async function main() {
     const baseUrl = process.env.BASE_URL || 'http://127.0.0.1:5001';
     const child = spawn('k6', ['run', path.join(__dirname, 'loadtest.js')], {
       stdio: 'inherit',
-      env: { ...process.env, BASE_URL: baseUrl },
+      env: { ...process.env, BASE_URL: baseUrl, BENCH_LOCALITY: LOCALITY },
     });
     child.on('exit', (code) => process.exit(code ?? 0));
     return;
@@ -102,36 +106,73 @@ async function main() {
 
   const port = Number(process.env.BENCH_PORT || 4592);
   const baseUrl = `http://127.0.0.1:${port}`;
+  const readUrl = `${baseUrl}/api/reports?locality=${encodeURIComponent(LOCALITY)}`;
+
   const proc = spawn('node', [path.join(SERVER_DIR, 'index.js')], {
     cwd: SERVER_DIR,
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(port), LOG_LEVEL: 'silent' },
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(port),
+      LOG_LEVEL: 'silent',
+      SIMULATED_DB_READ_DELAY_MS: String(SIMULATED_DB_READ_DELAY_MS),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   try {
     await waitForHealth(baseUrl);
-
-    // Warm default cache once
-    await fetch(`${baseUrl}/api/reports`);
-
     const runId = Date.now();
-    const hitStats = await runPhase({
-      name: 'GET /api/reports (Cache HIT, 200 concurrent)',
-      concurrency: 200,
-      totalRequests: 2000,
+
+    // Seed 5 realistic records in the benchmark locality so payload is non-empty and identical for HIT & MISS
+    for (let i = 0; i < 5; i++) {
+      await fetch(`${baseUrl}/api/reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `bench-seed-${runId}-${i}` },
+        body: JSON.stringify({
+          location: `Park Street Segment ${i + 1}`,
+          damage: i % 2 === 0 ? 'Deep Pothole' : 'Large Crack',
+          locality: LOCALITY,
+          city: 'Kolkata',
+          state: 'West Bengal',
+        }),
+      });
+    }
+
+    // Warm the cache AND TCP keep-alive pool / V8 JIT before timing either phase
+    const warmRes = await fetch(readUrl);
+    await warmRes.text();
+    await runPhase({
+      name: 'warmup',
+      concurrency: 50,
+      totalRequests: 150,
       fn: async () => {
-        const res = await fetch(`${baseUrl}/api/reports`);
-        return res.status === 200 && res.headers.get('x-cache') === 'HIT';
+        const res = await fetch(readUrl);
+        const txt = await res.text();
+        return { ok: res.status === 200, bytes: Buffer.byteLength(txt) };
+      },
+    });
+
+    // Equal concurrency (100 workers, 1000 requests) on EXACT SAME URL & PAYLOAD
+    const hitStats = await runPhase({
+      name: `GET /api/reports?locality=${LOCALITY} (Cache HIT, 100 concurrent)`,
+      concurrency: 100,
+      totalRequests: 1000,
+      fn: async () => {
+        const res = await fetch(readUrl);
+        const txt = await res.text();
+        return { ok: res.status === 200 && res.headers.get('x-cache') === 'HIT', bytes: Buffer.byteLength(txt) };
       },
     });
 
     const missStats = await runPhase({
-      name: 'GET /api/reports?search=... (Cache MISS, 100 concurrent)',
+      name: `GET /api/reports?locality=${LOCALITY} (Cache MISS via X-Bypass-Cache: 1, 100 concurrent)`,
       concurrency: 100,
-      totalRequests: 600,
-      fn: async (i) => {
-        const res = await fetch(`${baseUrl}/api/reports?search=miss-${runId}-${i}`);
-        return res.status === 200 && res.headers.get('x-cache') === 'MISS';
+      totalRequests: 1000,
+      fn: async () => {
+        const res = await fetch(readUrl, { headers: { 'X-Bypass-Cache': '1' } });
+        const txt = await res.text();
+        return { ok: res.status === 200 && res.headers.get('x-cache') === 'MISS', bytes: Buffer.byteLength(txt) };
       },
     });
 
@@ -149,12 +190,13 @@ async function main() {
           body: JSON.stringify({
             location: `Bench Arterial ${i}`,
             damage: 'Large Crack',
-            locality: 'Park Street',
+            locality: 'esplanade',
             city: 'Kolkata',
             state: 'West Bengal',
           }),
         });
-        return res.status === 201 || res.status === 200;
+        const txt = await res.text();
+        return { ok: res.status === 201 || res.status === 200, bytes: Buffer.byteLength(txt) };
       },
     });
 
@@ -164,6 +206,7 @@ async function main() {
       cpu: `${cpus[0]?.model || 'unknown'} (${cpus.length} cores)`,
       ramGb: (os.totalmem() / 1024 ** 3).toFixed(1),
       node: process.version,
+      simulatedDbReadDelayMs: SIMULATED_DB_READ_DELAY_MS,
       runner: 'Node.js native fallback (k6 not installed on host; k6 script at benchmarks/loadtest.js)',
     };
 

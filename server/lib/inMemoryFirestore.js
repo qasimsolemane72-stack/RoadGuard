@@ -62,6 +62,10 @@ class MockQuery {
   }
 
   async get() {
+    const readDelayMs = Number(process.env.SIMULATED_DB_READ_DELAY_MS || 0);
+    if (readDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, readDelayMs));
+    }
     let docs = this.getDocsFn();
 
     // Apply where filters

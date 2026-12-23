@@ -280,6 +280,12 @@ describe('API Gateway Integration Tests', () => {
       assert.equal(r2.status, 200);
       assert.equal(r2.headers['x-cache'], 'HIT');
 
+      const bypassed = await request(app).get('/api/reports').set('X-Bypass-Cache', '1');
+      assert.equal(bypassed.status, 200);
+      assert.equal(bypassed.headers['x-cache'], 'MISS');
+      assert.equal(bypassed.headers['x-cache-bypass'], 'true');
+      assert.deepEqual(bypassed.body, r2.body);
+
       await request(app)
         .post('/api/reports')
         .send({ location: 'Gariahat Crossing', damage: 'Large Crack' });

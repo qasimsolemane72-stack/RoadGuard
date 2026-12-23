@@ -98,19 +98,24 @@ function handleConflict(res, err, endpoint = 'unknown') {
 export default function reportsRouter(io) {
   const router = Router();
 
-  // GET /api/reports?search=&severity=&status=&locality=&city=&state=
+  // GET /api/reports?search=&severity=&status=&locality=&city=&state=&bypassCache=1
   router.get('/', async (req, res, next) => {
     try {
-      const { search = '', severity = 'all', status = 'all', locality, city, state } = req.query;
+      const { search = '', severity = 'all', status = 'all', locality, city, state, bypassCache } = req.query;
+      const forceBypass = req.headers['x-bypass-cache'] === '1' || req.headers['x-bypass-cache'] === 'true' || bypassCache === '1' || bypassCache === 'true';
       const filters = { search, severity, status };
       const scope = cacheScopeForQuery({ locality, city, state });
 
-      // 1. Check hot locality read cache first
-      const cached = await getCachedReports({ scope, filters });
-      if (cached.hit) {
-        res.setHeader('X-Cache', 'HIT');
-        res.setHeader('X-Cache-Store', cached.store);
-        return res.json(cached.payload);
+      // 1. Check hot locality read cache first (unless caller forces bypass for MISS benchmarking)
+      let cacheKey = null;
+      if (!forceBypass) {
+        const cached = await getCachedReports({ scope, filters });
+        cacheKey = cached.key;
+        if (cached.hit) {
+          res.setHeader('X-Cache', 'HIT');
+          res.setHeader('X-Cache-Store', cached.store);
+          return res.json(cached.payload);
+        }
       }
 
       const localityNode = locality && localityNodeFor(locality);
@@ -146,11 +151,14 @@ export default function reportsRouter(io) {
         payload = { reports };
       }
 
-      // Never cache degraded failover responses so healthy nodes take back traffic immediately
+      // Never cache degraded failover responses or forced bypass reads
       if (isFailover) {
         res.setHeader('X-Cache', 'BYPASS');
+      } else if (forceBypass) {
+        res.setHeader('X-Cache', 'MISS');
+        res.setHeader('X-Cache-Bypass', 'true');
       } else {
-        const saved = await setCachedReports({ key: cached.key, payload });
+        const saved = await setCachedReports({ key: cacheKey, payload });
         res.setHeader('X-Cache', 'MISS');
         res.setHeader('X-Cache-Store', saved.store);
         res.setHeader('X-Cache-TTL', String(saved.ttlSec));

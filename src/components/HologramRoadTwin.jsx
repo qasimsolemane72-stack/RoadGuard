@@ -149,7 +149,56 @@ function buildHolographicWallsGeometry(points, width, baseY, wallHeight) {
   return geo;
 }
 
-async function buildGoogleMapsTexture(center, zoom, mapStyle) {
+let googleSessionCache = { key: '', mapType: '', session: '', expiry: 0 };
+
+async function getOfficialGoogleTileSession(apiKey, mapStyle) {
+  const mapType = mapStyle === 'hybrid' ? 'satellite' : 'roadmap';
+  const now = Date.now();
+  if (
+    googleSessionCache.key === apiKey &&
+    googleSessionCache.mapType === mapType &&
+    googleSessionCache.session &&
+    googleSessionCache.expiry > now + 60_000
+  ) {
+    return googleSessionCache.session;
+  }
+  const resp = await fetch(`https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(apiKey)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mapType,
+      language: 'en-US',
+      region: 'IN',
+      ...(mapStyle === 'hybrid' ? { layerTypes: ['layerRoadmap'] } : {}),
+    }),
+  });
+  if (!resp.ok) throw new Error('Official Google Map Tiles session failed');
+  const data = await resp.json();
+  googleSessionCache = {
+    key: apiKey,
+    mapType,
+    session: data.session,
+    expiry: Number(data.expiry || 0) * 1000,
+  };
+  return data.session;
+}
+
+function getCompliantTileUrl({ tx, ty, zoom, mapStyle, googleSession, googleApiKey }) {
+  if (googleSession && googleApiKey) {
+    return `https://tile.googleapis.com/v1/2dtiles/${zoom}/${tx}/${ty}?session=${encodeURIComponent(googleSession)}&key=${encodeURIComponent(googleApiKey)}`;
+  }
+  // Esri ArcGIS Web Mercator tiles use {z}/{y}/{x} order, zero API key, CORS *, and ToS-safe with attribution.
+  // (CartoDB now serves "API KEY REQUIRED" watermark tiles without a key, so Esri Dark Gray Canvas is default.)
+  if (mapStyle === 'hybrid') {
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${ty}/${tx}`;
+  }
+  if (mapStyle === 'roadmap') {
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`;
+  }
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${zoom}/${ty}/${tx}`;
+}
+
+async function buildBaseMapTexture(center, zoom, mapStyle) {
   const gridRadius = 2; // 5x5 tiles = 1280x1280px
   const tileSize = 256;
   const gridCount = gridRadius * 2 + 1;
@@ -161,8 +210,28 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
   ctx.fillStyle = '#030d18';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  const googleApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  let googleSession = '';
+  if (googleApiKey) {
+    try {
+      googleSession = await getOfficialGoogleTileSession(googleApiKey, mapStyle);
+    } catch {
+      googleSession = '';
+    }
+  }
+
+  const providerLabel = googleSession
+    ? 'GOOGLE TILES API'
+    : mapStyle === 'hybrid'
+      ? 'ESRI SATELLITE'
+      : mapStyle === 'roadmap'
+        ? 'ESRI STREETS'
+        : 'ESRI DARK CANVAS';
+  const attribution = googleSession
+    ? '© Google · © OpenStreetMap contributors'
+    : '© Esri · © OpenStreetMap contributors';
+
   const centerTile = latLngToTile(center.lat, center.lng, zoom);
-  const lyrs = mapStyle === 'hybrid' ? 'y' : 'm';
 
   const tilePromises = [];
   for (let dy = -gridRadius; dy <= gridRadius; dy++) {
@@ -171,8 +240,7 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
       const ty = centerTile.y + dy;
       const px = (dx + gridRadius) * tileSize;
       const py = (dy + gridRadius) * tileSize;
-      const server = Math.abs(tx + ty) % 4;
-      const url = `https://mt${server}.google.com/vt/lyrs=${lyrs}&x=${tx}&y=${ty}&z=${zoom}&hl=en`;
+      const url = getCompliantTileUrl({ tx, ty, zoom, mapStyle, googleSession, googleApiKey });
 
       tilePromises.push(
         new Promise((resolve) => {
@@ -180,16 +248,18 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
           img.crossOrigin = 'anonymous';
           img.onload = () => {
             ctx.save();
-            if (mapStyle === 'hologram') {
+            if (googleSession && mapStyle === 'hologram') {
               ctx.filter = 'invert(92%) hue-rotate(175deg) brightness(0.88) contrast(1.38) saturate(1.55)';
             } else if (mapStyle === 'hybrid') {
-              ctx.filter = 'brightness(0.72) contrast(1.22) saturate(0.9)';
+              ctx.filter = 'brightness(0.82) contrast(1.12) saturate(0.95)';
+            } else if (mapStyle === 'hologram') {
+              ctx.filter = 'brightness(0.76) contrast(1.38) hue-rotate(185deg) saturate(1.4)';
             }
             ctx.drawImage(img, px, py, tileSize, tileSize);
             ctx.restore();
 
             if (mapStyle === 'hologram') {
-              ctx.fillStyle = 'rgba(0, 210, 255, 0.06)';
+              ctx.fillStyle = 'rgba(0, 210, 255, 0.05)';
               ctx.fillRect(px, py, tileSize, tileSize);
             }
             resolve(true);
@@ -207,8 +277,8 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
 
   await Promise.all(tilePromises);
 
-  // Subtle holographic coordinate grid over the Google Map
-  ctx.strokeStyle = mapStyle === 'hologram' ? 'rgba(0, 240, 255, 0.10)' : 'rgba(0, 240, 255, 0.05)';
+  // Subtle holographic coordinate grid over the base map
+  ctx.strokeStyle = mapStyle === 'hologram' ? 'rgba(0, 240, 255, 0.09)' : 'rgba(0, 240, 255, 0.05)';
   ctx.lineWidth = 1;
   for (let i = 0; i <= canvas.width; i += 64) {
     ctx.beginPath();
@@ -232,6 +302,8 @@ async function buildGoogleMapsTexture(center, zoom, mapStyle) {
 
   return {
     texture,
+    providerLabel,
+    attribution,
     bounds: {
       north: topLeftLatLng.lat,
       west: topLeftLatLng.lng,
@@ -351,7 +423,8 @@ export default function HologramRoadTwin({
     alt: 145,
     roadWays: 0,
     buildings: 0,
-    mapStatus: 'SYNCING GOOGLE MAPS...',
+    mapStatus: 'SYNCING MAP TILES...',
+    attribution: '© Esri · © OpenStreetMap contributors',
   });
 
   useEffect(() => {
@@ -575,14 +648,15 @@ export default function HologramRoadTwin({
     }
 
     async function initHologram() {
-      setHudTelemetry((prev) => ({ ...prev, mapStatus: 'LOADING GOOGLE MAPS TILES...' }));
-      const { texture, bounds } = await buildGoogleMapsTexture(corridor.center, corridor.zoom, mapStyle);
+      setHudTelemetry((prev) => ({ ...prev, mapStatus: 'LOADING WEB MERCATOR TILES...' }));
+      const { texture, bounds, providerLabel, attribution } = await buildBaseMapTexture(corridor.center, corridor.zoom, mapStyle);
       if (disposed) return;
 
       mapMat.map = texture;
       mapMat.color.set('#ffffff');
       mapMat.needsUpdate = true;
       boundsRef.current = bounds;
+      setHudTelemetry((prev) => ({ ...prev, attribution }));
 
       // 1. Primary Real Road Holographic Projection (flush with Google Maps road!)
       const mainRes = addRealRoadProjection(corridor.mainRoad, bounds, {
@@ -706,7 +780,7 @@ export default function HologramRoadTwin({
         sim.vehicles[i].t = i * 0.15;
       }
 
-      setHudTelemetry((prev) => ({ ...prev, mapStatus: 'GOOGLE MAPS // REAL ROAD LOCKED' }));
+      setHudTelemetry((prev) => ({ ...prev, mapStatus: `${providerLabel} // REAL ROAD LOCKED` }));
 
       // 6. Fetch real surrounding street grid + real building footprints from Overpass mirror
       try {
@@ -732,11 +806,11 @@ export default function HologramRoadTwin({
           ...prev,
           roadWays: roads.length,
           buildings: buildings.length,
-          mapStatus: `GOOGLE MAPS + ${roads.length} REAL ROADS`,
+          mapStatus: `${providerLabel} + ${roads.length} REAL ROADS`,
         }));
       } catch {
         if (!disposed) {
-          setHudTelemetry((prev) => ({ ...prev, mapStatus: 'GOOGLE MAPS // CORRIDOR LOCKED' }));
+          setHudTelemetry((prev) => ({ ...prev, mapStatus: `${providerLabel} // CORRIDOR LOCKED` }));
         }
       }
     }
@@ -946,9 +1020,12 @@ export default function HologramRoadTwin({
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 10 }}>
           <div style={{ fontSize: 10, color: 'rgba(0, 240, 255, 0.78)', background: 'rgba(2, 16, 30, 0.72)', padding: '4px 8px', borderRadius: 4, border: '1px solid rgba(0, 240, 255, 0.2)' }}>
             DRAG: ORBIT 360° · SCROLL: ZOOM · RIGHT-DRAG: PAN
+          </div>
+          <div style={{ fontSize: 10, color: '#94a3b8', background: 'rgba(2, 16, 30, 0.76)', padding: '4px 8px', borderRadius: 4, border: '1px solid rgba(148, 163, 184, 0.25)' }}>
+            {hudTelemetry.attribution}
           </div>
           <div style={{ fontSize: 10, color: mode === 'v2i_aware' ? '#00ff9d' : '#fbbf24', background: 'rgba(2, 16, 30, 0.76)', padding: '4px 8px', borderRadius: 4, border: '1px solid rgba(0, 240, 255, 0.25)' }}>
             {mode === 'v2i_aware' ? '● V2I HOLOGRAPHIC LINK: LOCKED' : '○ V2I OVERRIDE: BASELINE'}

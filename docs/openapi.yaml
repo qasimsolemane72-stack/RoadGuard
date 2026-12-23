@@ -212,6 +212,8 @@ paths:
         - { name: locality, in: query, schema: { type: string } }
         - { name: city, in: query, schema: { type: string } }
         - { name: state, in: query, schema: { type: string } }
+        - { name: bypassCache, in: query, schema: { type: string, enum: ['1', 'true'] } }
+        - { name: X-Bypass-Cache, in: header, required: false, description: 'Pass `1` to bypass the cache for MISS benchmarking.', schema: { type: string, enum: ['1', 'true'] } }
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':

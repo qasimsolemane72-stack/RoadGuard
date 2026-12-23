@@ -46,9 +46,9 @@ export default function DigitalTwin() {
     <section id="digitaltwin" className="page generic active">
       <div className="page-head">
         <div>
-          <span className="overline">CYBER-PHYSICAL SYSTEMS · 3D GOOGLE MAPS HOLO-TWIN</span>
+          <span className="overline">CYBER-PHYSICAL SYSTEMS · 3D WEB MERCATOR HOLO-TWIN</span>
           <h1>Vehicle-to-Infrastructure (V2I) Digital Twin</h1>
-          <p>3D holographic road network projected over live Google Maps tiles & RoadGuard telemetry.</p>
+          <p>3D holographic road network projected over ToS-compliant Web Mercator tiles (Esri) & RoadGuard telemetry.</p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button
@@ -75,7 +75,7 @@ export default function DigitalTwin() {
               3D Holographic Twin: {activeCorridor.name}
             </h2>
             <small style={{ color: '#7fa3c9' }}>
-              Google Maps WebGL Projection · 3D Extruded Road Ribbons · Eclipse SUMO Net: <code>digital_twin/kolkata.net.xml</code>
+              Web Mercator WebGL Projection (Esri ArcGIS) · 3D Extruded Road Ribbons · Eclipse SUMO Net: <code>digital_twin/kolkata.net.xml</code>
             </small>
           </div>
 
@@ -108,13 +108,13 @@ export default function DigitalTwin() {
               className={`btn tiny ${mapStyle === 'hybrid' ? 'primary' : 'glass'}`}
               onClick={() => setMapStyle('hybrid')}
             >
-              Google Satellite
+              Satellite (Esri)
             </button>
             <button
               className={`btn tiny ${mapStyle === 'roadmap' ? 'primary' : 'glass'}`}
               onClick={() => setMapStyle('roadmap')}
             >
-              Google Roads
+              Roads (Esri)
             </button>
 
             <button
