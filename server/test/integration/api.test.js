@@ -286,6 +286,34 @@ describe('API Gateway Integration Tests', () => {
       assert.equal(bypassed.headers['x-cache-bypass'], 'true');
       assert.deepEqual(bypassed.body, r2.body);
 
+      // In production without ALLOW_CACHE_BYPASS=true, cache bypass is ignored to prevent cache-busting DoS
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevAllowBypass = process.env.ALLOW_CACHE_BYPASS;
+      process.env.NODE_ENV = 'production';
+      delete process.env.ALLOW_CACHE_BYPASS;
+      try {
+        const prodHeaderBypass = await request(app).get('/api/reports').set('X-Bypass-Cache', '1');
+        assert.equal(prodHeaderBypass.status, 200);
+        assert.equal(prodHeaderBypass.headers['x-cache'], 'HIT');
+        assert.equal(prodHeaderBypass.headers['x-cache-bypass'], undefined);
+
+        const prodQueryBypass = await request(app).get('/api/reports?bypassCache=1');
+        assert.equal(prodQueryBypass.status, 200);
+        assert.equal(prodQueryBypass.headers['x-cache'], 'HIT');
+        assert.equal(prodQueryBypass.headers['x-cache-bypass'], undefined);
+
+        process.env.ALLOW_CACHE_BYPASS = 'true';
+        const prodOptInBypass = await request(app).get('/api/reports').set('X-Bypass-Cache', '1');
+        assert.equal(prodOptInBypass.status, 200);
+        assert.equal(prodOptInBypass.headers['x-cache'], 'MISS');
+        assert.equal(prodOptInBypass.headers['x-cache-bypass'], 'true');
+      } finally {
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        if (prevAllowBypass === undefined) delete process.env.ALLOW_CACHE_BYPASS;
+        else process.env.ALLOW_CACHE_BYPASS = prevAllowBypass;
+      }
+
       await request(app)
         .post('/api/reports')
         .send({ location: 'Gariahat Crossing', damage: 'Large Crack' });

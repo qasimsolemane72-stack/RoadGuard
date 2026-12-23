@@ -8,13 +8,12 @@
 [![Docker Support](https://img.shields.io/badge/Docker-Standard%20%26%20Decentralized-2496ED?logo=docker)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **CI Pipeline:** Automated `oxlint`, `npm audit --audit-level=high`, backend coverage (`node --test --experimental-test-coverage`), Vitest smoke tests, and Vite production build run on **Node.js 22.x & 24.x LTS** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). *(Once pushed to GitHub, paste `[![CI](https://github.com/<owner>/<repo>/actions/workflows/ci.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/ci.yml)` above to display the live status badge — no static coverage/audit strings are hardcoded as badges.)*
+> **CI Pipeline:** Automated `oxlint`, `npm audit --audit-level=high`, backend coverage (`node --test --experimental-test-coverage`), Vitest smoke tests, and Vite production build run on **Node.js 22.x & 24.x LTS** via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 **RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **ESP32/SAE J2735 OBU telemetry** (`POST /api/telemetry/obu`), **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, **OpenAPI 3.1 / Swagger UI (`/api/docs`)**, **`pino` JSON tracing (`X-Request-ID`)**, **Prometheus `/metrics`**, RDD2022 computer-vision hazard classification, a **Three.js WebGL holographic road projection aligned 1:1 over ToS-compliant Web Mercator map tiles (Esri ArcGIS)**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
 
 ![RoadGuard 18-Second Live Walkthrough Demo](docs/screenshots/roadguard-demo.gif)
 
-- **2-Minute Narrated Walkthrough:** Follow the shot list in [DEMO_WALKTHROUGH_SCRIPT.md](docs/DEMO_WALKTHROUGH_SCRIPT.md) (Live 3D Holo-Twin → `200`/`409` Concurrency Proof → `X-Failover` Outbox Replay → SUMO Impact).
 - **3D Digital Twin Snapshot:** [Esri Satellite Holographic View](docs/screenshots/digital-twin-holo.png)
 
 ---
@@ -118,7 +117,7 @@ npm run dev:full
    - Set `NODE_ENV=production`, `ENABLE_DEMO_LOGIN=true`, `JWT_SECRET` (32+ chars), `ADMIN_PASSWORD` (unique strong secret), `CORS_ORIGIN` (comma-separated frontend origins), and optional `REDIS_URL`.
 2. **Frontend on [Vercel](https://vercel.com)** (`vercel.json` configured for Vite SPA):
    - Set `VITE_BACKEND_URL`, `VITE_API_BASE_URL` (`.../api`), and `VITE_SOCKET_URL` to your Railway backend URL.
-   - Optionally set `VITE_GOOGLE_MAPS_API_KEY` to enable the official Google Map Tiles API session endpoint (otherwise defaults to ToS-compliant CartoDB / Esri tiles).
+   - Optionally set `VITE_GOOGLE_MAPS_API_KEY` to enable the official Google Map Tiles API session endpoint (otherwise defaults to ToS-compliant Esri ArcGIS tiles).
 
 ### Docker Compose (Standard & 6-Node Decentralized Mesh + Redis 7)
 ```bash
@@ -145,7 +144,7 @@ Verify live node health, Redis state, cache hit rate, and failover outbox under 
   - **Holo-Dark:** Esri World Dark Gray Canvas (`server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`)
   - **Satellite:** Esri World Imagery (`server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`)
   - **Roads:** Esri World Street Map (`server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`)
-  - *(CartoDB public tiles now return `"API KEY REQUIRED"` watermarks without an API key, so Esri is used out-of-the-box. Optional official Google Map Tiles API session via `tile.googleapis.com` is gated behind `VITE_GOOGLE_MAPS_API_KEY`.)*
+  - **Optional Google Map Tiles API:** Set `VITE_GOOGLE_MAPS_API_KEY` to enable the official session endpoint via `tile.googleapis.com` (otherwise Esri ArcGIS tiles render out-of-the-box).
   - Road/building vector overlays come from OSM Overpass mirrors (`overpass.private.coffee` → `overpass.kumi.systems` → `maps.mail.ru`, cached in `sessionStorage`) and OSRM street centerlines. For public demos without Google Cloud credentials, the backend runs an isolated `InMemoryFirestore` sandbox resettable via `npm --prefix server run seed:reset`; set `ENABLE_DEMO_LOGIN=false` to disable demo access.
 
 ---
@@ -165,13 +164,13 @@ npm run demo:chaos                      # 5-step regional outage -> X-Failover -
 
 - **Apples-to-Apples Load Results** (`GET /api/reports?locality=park-street`, identical `2,835`-byte payload, `100` concurrent workers, `1,000` reqs/phase, `SIMULATED_DB_READ_DELAY_MS=20`, warmed keep-alive pool, **0.00% errors**):
   - `X-Cache: HIT`: **2,494.1 RPS** — p50 **`37.37 ms`**, p95 **`61.05 ms`**, p99 `97.52 ms`
-  - `X-Cache: MISS` (`X-Bypass-Cache: 1`): **1,879.7 RPS** — p50 **`54.28 ms`**, p95 **`65.06 ms`**, p99 `68.33 ms`
+  - `X-Cache: MISS` (`X-Bypass-Cache: 1`, benchmark mode only): **1,879.7 RPS** — p50 **`54.28 ms`**, p95 **`65.06 ms`**, p99 `68.33 ms`
   - `POST /api/reports` (`Idempotency-Key`, 50 concurrent, 250 reqs): **2,088.1 RPS** — p50 **`19.07 ms`**, p95 **`37.61 ms`**, p99 `39.24 ms`
   - Cache speedup: **31.2% lower p50**, **6.2% lower p95**, **+32.7% higher RPS**.
   - Full host specs & raw output: [benchmarks/results.md](benchmarks/results.md).
 - **Chaos Failover Proof (`npm run demo:chaos`):** `5/5` checks passed in `1.54s` — 20/20 concurrent writes survived Ballygunge outage with `X-Failover: true` (`0` dropped) and reconciled 20/20 on recovery.
 - **Observability:** Structured JSON logs via `pino` with end-to-end UUID `X-Request-ID` forwarding, OpenAPI 3.1 Swagger UI at `/api/docs` ([docs/openapi.yaml](docs/openapi.yaml)), and Prometheus exposition at `/metrics` (`http_request_duration_seconds`, `redis_cache_hits_total`, `redis_cache_misses_total`, `optimistic_lock_conflicts_total`, `failover_events_total`, `obu_telemetry_events_total`).
-- **Deep Dive Docs:** [Concurrency, Redis & Post-Failover Reconciliation](docs/FAILOVER_AND_CONCURRENCY.md) · [Architecture, LLD & API Contracts](docs/ARCHITECTURE_AND_LLD.md).
+- **Deep Dive Docs:** [Concurrency, Redis & Post-Failover Reconciliation](docs/FAILOVER_AND_CONCURRENCY.md) · [Architecture, LLD & API Contracts](docs/ARCHITECTURE_AND_LLD.md) · [Demo Walkthrough Script](docs/DEMO_WALKTHROUGH_SCRIPT.md).
 
 ---
 

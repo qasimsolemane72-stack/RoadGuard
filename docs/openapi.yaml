@@ -212,8 +212,8 @@ paths:
         - { name: locality, in: query, schema: { type: string } }
         - { name: city, in: query, schema: { type: string } }
         - { name: state, in: query, schema: { type: string } }
-        - { name: bypassCache, in: query, schema: { type: string, enum: ['1', 'true'] } }
-        - { name: X-Bypass-Cache, in: header, required: false, description: 'Pass `1` to bypass the cache for MISS benchmarking.', schema: { type: string, enum: ['1', 'true'] } }
+        - { name: bypassCache, in: query, description: 'Benchmark mode only: honored only when `NODE_ENV !== "production"` or `ALLOW_CACHE_BYPASS=true`.', schema: { type: string, enum: ['1', 'true'] } }
+        - { name: X-Bypass-Cache, in: header, required: false, description: 'Pass `1` to bypass the cache for MISS benchmarking (ignored in production unless `ALLOW_CACHE_BYPASS=true`).', schema: { type: string, enum: ['1', 'true'] } }
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':

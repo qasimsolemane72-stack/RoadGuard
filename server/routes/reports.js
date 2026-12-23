@@ -102,7 +102,14 @@ export default function reportsRouter(io) {
   router.get('/', async (req, res, next) => {
     try {
       const { search = '', severity = 'all', status = 'all', locality, city, state, bypassCache } = req.query;
-      const forceBypass = req.headers['x-bypass-cache'] === '1' || req.headers['x-bypass-cache'] === 'true' || bypassCache === '1' || bypassCache === 'true';
+      const allowCacheBypass =
+        process.env.NODE_ENV !== 'production' || process.env.ALLOW_CACHE_BYPASS === 'true';
+      const forceBypass =
+        allowCacheBypass &&
+        (req.headers['x-bypass-cache'] === '1' ||
+          req.headers['x-bypass-cache'] === 'true' ||
+          bypassCache === '1' ||
+          bypassCache === 'true');
       const filters = { search, severity, status };
       const scope = cacheScopeForQuery({ locality, city, state });
 
