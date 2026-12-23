@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import { firestore } from '../firebase.js';
 import { reportsGroupRef, slugify } from '../lib/geo.js';
 import { createReport, upsertReplayedReport } from '../reportsRepo.js';
 import { computeStats } from '../domain.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * One process = one node responsible for one region, at one of three tiers:
@@ -37,7 +39,14 @@ if (!['locality', 'city', 'state'].includes(LEVEL) || !REGION) {
 
 const app = express();
 app.use(express.json());
-app.use((_req, _res, next) => { requestCount += 1; next(); });
+app.use((req, res, next) => {
+  requestCount += 1;
+  const incoming = req.headers['x-request-id'];
+  req.id = typeof incoming === 'string' && incoming.trim() ? incoming.trim().slice(0, 128) : randomUUID();
+  res.setHeader('X-Request-ID', req.id);
+  req.log = logger.child({ requestId: req.id, tier: LEVEL, region: REGION });
+  next();
+});
 
 app.get('/health', (_req, res) => res.json({ ok: true, level: LEVEL, region: REGION, regionSlug: REGION_SLUG, port: Number(PORT), requestCount }));
 
@@ -95,11 +104,11 @@ if (LEVEL === 'city' || LEVEL === 'state') {
   });
 }
 
-app.use((err, _req, res, _next) => {
-  console.error(`[${LEVEL}:${REGION}]`, err);
+app.use((err, req, res, _next) => {
+  (req.log || logger).error({ err, tier: LEVEL, region: REGION }, 'regional node error');
   res.status(err.status || 500).json({ error: err.message || 'Node error' });
 });
 
 app.listen(PORT, () => {
-  console.log(`Regional node up — level=${LEVEL} region="${REGION}" (slug=${REGION_SLUG}) on :${PORT}`);
+  logger.info({ tier: LEVEL, region: REGION, regionSlug: REGION_SLUG, port: Number(PORT) }, 'regional node started');
 });

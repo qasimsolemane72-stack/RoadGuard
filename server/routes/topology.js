@@ -14,11 +14,14 @@ const router = Router();
 
 const TIER_LEVEL = { localities: 'locality', cities: 'city', states: 'state' };
 
-async function pingNode(url) {
+async function pingNode(url, requestId) {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 1500);
-    const res = await fetch(`${url}/health`, { signal: controller.signal });
+    const res = await fetch(`${url}/health`, {
+      signal: controller.signal,
+      headers: requestId ? { 'X-Request-ID': requestId } : {},
+    });
     clearTimeout(timeout);
     if (!res.ok) return { url, status: 'down' };
     const data = await res.json();
@@ -29,14 +32,14 @@ async function pingNode(url) {
 }
 
 // GET /api/topology — live node health + Redis, cache, dedupe, and failover reconciliation status
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   const tiers = ['localities', 'cities', 'states'];
   const result = {};
 
   for (const tier of tiers) {
     const entries = Object.entries(NODE_REGISTRY[tier]);
     result[tier] = await Promise.all(
-      entries.map(async ([slug, url]) => ({ slug, level: TIER_LEVEL[tier], ...(await pingNode(url)) }))
+      entries.map(async ([slug, url]) => ({ slug, level: TIER_LEVEL[tier], ...(await pingNode(url, req.id)) }))
     );
   }
 
@@ -76,7 +79,10 @@ router.post('/reconcile/:localitySlug', requireAuth, async (req, res) => {
       const timeout = setTimeout(() => controller.abort(), 2000);
       const resp = await fetch(`${targetNode}/reports/replay`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.id ? { 'X-Request-ID': req.id } : {}),
+        },
         body: JSON.stringify({ eventId: evt.id, report: evt.payload }),
         signal: controller.signal,
       });

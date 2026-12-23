@@ -333,6 +333,7 @@ export default function HologramRoadTwin({
   cameraPreset = 'isometric',
   autoRotate = false,
   reports = [],
+  obuEvents = [],
 }) {
   const containerRef = useRef(null);
   const controlsRef = useRef(null);
@@ -341,6 +342,8 @@ export default function HologramRoadTwin({
   const hasHazardRef = useRef(hasHazard);
   const autoRotateRef = useRef(autoRotate);
   const reportsRef = useRef(reports);
+  const obuGroupRef = useRef(null);
+  const boundsRef = useRef(null);
 
   const [hudTelemetry, setHudTelemetry] = useState({
     pitch: 42,
@@ -436,6 +439,10 @@ export default function HologramRoadTwin({
 
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
+
+    const obuGroup = new THREE.Group();
+    scene.add(obuGroup);
+    obuGroupRef.current = obuGroup;
 
     const abortController = new AbortController();
     let animId = null;
@@ -575,6 +582,7 @@ export default function HologramRoadTwin({
       mapMat.map = texture;
       mapMat.color.set('#ffffff');
       mapMat.needsUpdate = true;
+      boundsRef.current = bounds;
 
       // 1. Primary Real Road Holographic Projection (flush with Google Maps road!)
       const mainRes = addRealRoadProjection(corridor.mainRoad, bounds, {
@@ -856,10 +864,61 @@ export default function HologramRoadTwin({
       abortController.abort();
       window.removeEventListener('resize', handleResize);
       if (animId) cancelAnimationFrame(animId);
+      obuGroupRef.current = null;
+      boundsRef.current = null;
       controls.dispose();
       renderer.dispose();
     };
   }, [corridorKey, mapStyle, corridor]);
+
+  // Render live ESP32/SAE-J2735 OBU telemetry beacons onto the active 3D map without tearing down WebGL
+  useEffect(() => {
+    const group = obuGroupRef.current;
+    const bounds = boundsRef.current;
+    if (!group || !bounds) return;
+
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+
+    const PLANE_SIZE = 60;
+    obuEvents.forEach((pkt) => {
+      if (typeof pkt?.lat !== 'number' || typeof pkt?.lng !== 'number') return;
+      if (pkt.lat < bounds.south || pkt.lat > bounds.north || pkt.lng < bounds.west || pkt.lng > bounds.east) return;
+
+      const px = latLngToWorldPixel(pkt.lat, pkt.lng, corridor.zoom);
+      const u = (px.x - bounds.minX) / bounds.widthPx;
+      const v = (px.y - bounds.minY) / bounds.heightPx;
+      const x = (u - 0.5) * PLANE_SIZE;
+      const z = (v - 0.5) * PLANE_SIZE;
+
+      const isPothole = pkt.classification === 'pothole' && pkt.promoted;
+      const color = isPothole ? '#ff9f1c' : '#22d3ee';
+
+      const ringGeo = new THREE.RingGeometry(0.45, 0.72, 24);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+      );
+      ring.position.set(x, 0.16, z);
+      group.add(ring);
+
+      const pulseStem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.05, isPothole ? 2.1 : 1.1, 8),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })
+      );
+      pulseStem.position.set(x, isPothole ? 1.05 : 0.55, z);
+      group.add(pulseStem);
+
+      const nodeOrb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isPothole ? 0.34 : 0.22, 0),
+        new THREE.MeshBasicMaterial({ color, wireframe: false })
+      );
+      nodeOrb.position.set(x, isPothole ? 2.2 : 1.2, z);
+      group.add(nodeOrb);
+    });
+  }, [obuEvents, corridor]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: 480, borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(0, 240, 255, 0.35)', background: '#020812' }}>

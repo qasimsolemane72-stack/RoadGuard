@@ -8,7 +8,7 @@ on:
 
 jobs:
   test-and-verify:
-    name: Lint, Test & Production Build
+    name: Lint, Audit, Coverage, Test & Build
     runs-on: ubuntu-latest
 
     strategy:
@@ -31,11 +31,17 @@ jobs:
       - name: Install server dependencies
         run: npm --prefix server ci
 
+      - name: Security audit (root, high+)
+        run: npm audit --audit-level=high
+
+      - name: Security audit (server, high+)
+        run: npm --prefix server audit --audit-level=high
+
       - name: Run code linter (oxlint)
         run: npm run lint
 
-      - name: Run backend tests (unit & integration)
-        run: npm run test:backend
+      - name: Run backend tests with coverage
+        run: npm --prefix server run test:coverage
 
       - name: Run frontend smoke tests (Vitest + RTL)
         run: npm run test:frontend

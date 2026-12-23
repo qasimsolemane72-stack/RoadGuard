@@ -12,6 +12,7 @@ function initialState() {
     fleet: [],
     workflow: [],
     settings: { refresh: 'Real-time', mapLayer: 'Road Intelligence', criticalAlerts: true },
+    obuEvents: [],
 
     loading: true,
     loadError: null,
@@ -80,6 +81,9 @@ function reducer(state, action) {
 
     case 'SETTINGS_REPLACED':
       return { ...state, settings: action.settings };
+
+    case 'OBU_TELEMETRY':
+      return { ...state, obuEvents: [action.packet, ...(state.obuEvents || [])].slice(0, 20) };
 
     // ---- local-only UI state (no backend concept) ----
     case 'NAVIGATE':
@@ -172,6 +176,7 @@ export function StoreProvider({ children }) {
     function onFleetUpdated(vehicle) { dispatch({ type: 'FLEET_UPDATED', vehicle }); }
     function onWorkflowUpdated(workflow) { dispatch({ type: 'WORKFLOW_REPLACED', workflow }); }
     function onSettingsUpdated(settings) { dispatch({ type: 'SETTINGS_REPLACED', settings }); }
+    function onObuTelemetry(packet) { dispatch({ type: 'OBU_TELEMETRY', packet }); }
 
     // If socket already connected before StoreProvider mounted, synchronize state immediately
     if (socket.connected) {
@@ -192,6 +197,7 @@ export function StoreProvider({ children }) {
     socket.on('fleet:updated', onFleetUpdated);
     socket.on('workflow:updated', onWorkflowUpdated);
     socket.on('settings:updated', onSettingsUpdated);
+    socket.on('obu:telemetry', onObuTelemetry);
 
     return () => {
       socket.off('connect', onConnect);
@@ -206,6 +212,7 @@ export function StoreProvider({ children }) {
       socket.off('fleet:updated', onFleetUpdated);
       socket.off('workflow:updated', onWorkflowUpdated);
       socket.off('settings:updated', onSettingsUpdated);
+      socket.off('obu:telemetry', onObuTelemetry);
     };
   }, []);
 

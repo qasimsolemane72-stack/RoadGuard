@@ -16,6 +16,9 @@
     "test:backend": "npm --prefix server test",
     "test:all": "npm run test:backend && npm run test:frontend",
     "demo": "bash scripts/demo_walkthrough.sh",
+    "demo:chaos": "node scripts/chaos_failover.js",
+    "benchmark": "node benchmarks/run_benchmark.js",
+    "obu:simulator": "node scripts/simulate_obu.js",
     "preview": "vite preview",
     "gps:simulator": "node server/simulator/gpsSimulator.js"
   },

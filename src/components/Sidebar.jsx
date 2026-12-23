@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { id: 'workorders', icon: '☷', label: 'Work Orders' },
   { id: 'analytics', icon: '⌁', label: 'Analytics' },
   { id: 'topology', icon: '◈', label: 'Node Topology' },
+  { id: 'iothub', icon: '📡', label: 'IoT Hardware Hub' },
   { id: 'alerts', icon: '♢', label: 'Notifications' },
   { id: 'settings', icon: '⚙', label: 'Settings' },
 ];

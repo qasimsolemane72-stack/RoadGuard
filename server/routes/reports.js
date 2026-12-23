@@ -35,6 +35,7 @@ import {
   releaseIdempotencyLock,
 } from '../lib/idempotency.js';
 import { recordFailoverEvent } from '../lib/reconciliationLog.js';
+import { failoverEventsTotal, optimisticLockConflictsTotal } from '../lib/metrics.js';
 
 /**
  * Gateway router for /api/reports with:
@@ -48,11 +49,15 @@ import { recordFailoverEvent } from '../lib/reconciliationLog.js';
 
 const NODE_TIMEOUT_MS = Number(process.env.NODE_FORWARD_TIMEOUT_MS || 1500);
 
-async function forwardJson(url, path, options = {}) {
+async function forwardJson(url, path, options = {}, requestId) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS);
+  const headers = {
+    ...(options.headers || {}),
+    ...(requestId ? { 'X-Request-ID': requestId } : {}),
+  };
   try {
-    const res = await fetch(`${url}${path}`, { ...options, signal: controller.signal });
+    const res = await fetch(`${url}${path}`, { ...options, headers, signal: controller.signal });
     const body = await res.json().catch(() => ({}));
     return { status: res.status, body };
   } finally {
@@ -75,11 +80,13 @@ function parseExpectedVersion(req) {
   return undefined;
 }
 
-function handleConflict(res, err) {
+function handleConflict(res, err, endpoint = 'unknown') {
   if (err instanceof ConflictError || err?.status === 409) {
+    const code = err.code || 'VERSION_CONFLICT';
+    optimisticLockConflictsTotal.inc({ code, endpoint });
     return res.status(409).json({
       error: err.message,
-      code: err.code || 'VERSION_CONFLICT',
+      code,
       currentVersion: err.currentVersion,
       currentStatus: err.currentStatus,
       assignedCrewId: err.assignedCrewId ?? null,
@@ -116,12 +123,14 @@ export default function reportsRouter(io) {
       if (node) {
         const t0 = performance.now();
         try {
-          const { status: code, body } = await forwardJson(node, '/reports');
+          const { status: code, body } = await forwardJson(node, '/reports', {}, req.id);
           if (code >= 400) return res.status(code).json(body);
           payload = { reports: filterReports(body.reports || [], filters), servedBy: node };
-        } catch {
-          // Automatic failover to central Firestore query when regional node is down
+        } catch (err) {
           const failoverMs = performance.now() - t0;
+          const reason = err?.name === 'AbortError' ? 'node_timeout' : 'node_unreachable';
+          failoverEventsTotal.inc({ target_node: node, operation: 'read', reason });
+          req.log?.warn({ targetNode: node, reason, failoverMs: Number(failoverMs.toFixed(2)) }, 'regional read failover');
           isFailover = true;
           const reports = await listReports({ ...filters, locality, city, state });
           res.setHeader('X-Failover', 'true');
@@ -173,6 +182,7 @@ export default function reportsRouter(io) {
         }
         const lock = await acquireIdempotencyLock('create_report', idempotencyKey);
         if (!lock.acquired) {
+          optimisticLockConflictsTotal.inc({ code: 'IDEMPOTENCY_CONFLICT', endpoint: 'POST /api/reports' });
           return res.status(409).json({ error: 'Request with this Idempotency-Key is already in progress.', code: 'IDEMPOTENCY_CONFLICT' });
         }
         lockAcquired = true;
@@ -215,11 +225,10 @@ export default function reportsRouter(io) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-          });
+          }, req.id);
           if (code >= 400) return res.status(code).json(body);
           result = body;
           servedBy = node;
-          // Ensure gateway's local cache invalidates even when running without shared Redis
           await invalidateLocalityCache({
             locality: result.report?.locality || locality,
             city: result.report?.city || city,
@@ -227,6 +236,9 @@ export default function reportsRouter(io) {
           });
         } catch (err) {
           const failoverLatencyMs = performance.now() - t0;
+          const reason = err?.name === 'AbortError' ? 'node_timeout' : 'node_unreachable';
+          failoverEventsTotal.inc({ target_node: node, operation: 'write', reason });
+          req.log?.warn({ targetNode: node, reason, failoverLatencyMs: Number(failoverLatencyMs.toFixed(2)) }, 'regional write failover');
           failover = true;
           result = await createReport(payload);
           servedBy = 'gateway-central-fallback';
@@ -238,7 +250,7 @@ export default function reportsRouter(io) {
             reportId: result.report.id,
             version: result.report.version,
             failoverLatencyMs,
-            reason: err?.name === 'AbortError' ? 'node_timeout' : 'node_unreachable',
+            reason,
             payload: result.report,
           });
         }
@@ -283,6 +295,7 @@ export default function reportsRouter(io) {
         }
         const lock = await acquireIdempotencyLock('mobile_detection', idempotencyKey);
         if (!lock.acquired) {
+          optimisticLockConflictsTotal.inc({ code: 'IDEMPOTENCY_CONFLICT', endpoint: 'POST /api/reports' });
           return res.status(409).json({ error: 'Request with this Idempotency-Key is already in progress.', code: 'IDEMPOTENCY_CONFLICT' });
         }
         lockAcquired = true;
@@ -356,7 +369,7 @@ export default function reportsRouter(io) {
       }
       res.json(result);
     } catch (err) {
-      if (handleConflict(res, err)) return;
+      if (handleConflict(res, err, 'POST /api/reports/:id/claim')) return;
       next(err);
     } finally {
       if (lockAcquired) await releaseIdempotencyLock(scope, idempotencyKey);
@@ -378,7 +391,7 @@ export default function reportsRouter(io) {
       res.setHeader('ETag', `"${result.report.version}"`);
       res.json(result);
     } catch (err) {
-      if (handleConflict(res, err)) return;
+      if (handleConflict(res, err, 'PATCH /api/reports/:id/advance')) return;
       next(err);
     }
   });

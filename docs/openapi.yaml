@@ -1,0 +1,444 @@
+openapi: 3.1.0
+info:
+  title: RoadGuard Distributed Road Intelligence & V2I API
+  version: 1.0.0
+  description: |
+    Production API specification for the RoadGuard geo-sharded gateway, Redis-backed
+    sliding-window rate limiter, hot locality read cache, spatial-temporal pothole
+    deduplication, optimistic-locking ticket dispatch, failover outbox replay,
+    and ESP32/SAE J2735 OBU telemetry ingestion.
+
+    ### Cross-Cutting Headers
+    - **`X-Request-ID`**: UUID correlation ID generated at the gateway and propagated to regional nodes.
+    - **`Idempotency-Key`**: Client-supplied key on mutating `POST` endpoints; replays original status/body with `X-Idempotent-Replay: true` (24h TTL). Concurrent identical keys return `409 IDEMPOTENCY_CONFLICT`.
+    - **`ETag` / `If-Match`**: Monotonic document version used for optimistic locking on ticket claims and transitions.
+    - **`RateLimit-Limit` / `RateLimit-Remaining` / `RateLimit-Reset` / `Retry-After`**: Returned by Redis Lua sliding-window rate limiters.
+    - **`X-Cache` / `X-Cache-Store` / `X-Cache-TTL` / `X-Failover`**: Cache and regional failover observability headers.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:5001
+    description: Local development gateway
+  - url: http://localhost:4000
+    description: Docker Compose gateway
+tags:
+  - name: System
+  - name: Auth
+  - name: Reports
+  - name: Telemetry
+  - name: Topology
+  - name: Operations
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Optional unique key ensuring safe client retries (24h TTL).
+      schema:
+        type: string
+        maxLength: 128
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Expected document version ETag (e.g. `"1"`) for optimistic locking.
+      schema:
+        type: string
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Optional caller correlation ID echoed back and forwarded downstream.
+      schema:
+        type: string
+  headers:
+    XRequestId:
+      description: Correlation UUID generated or propagated by the gateway.
+      schema: { type: string }
+    ETag:
+      description: Current monotonically increasing document version.
+      schema: { type: string, example: '"2"' }
+    RateLimitRemaining:
+      description: Remaining requests in the current sliding window.
+      schema: { type: integer }
+    RetryAfter:
+      description: Seconds until the oldest sliding-window entry expires.
+      schema: { type: integer }
+    XFailover:
+      description: Present (`true`) when served via central Firestore fallback after regional node failure.
+      schema: { type: string, enum: ['true'] }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        code: { type: string }
+        currentVersion: { type: integer }
+        currentStatus: { type: string }
+        assignedCrewId: { type: [string, 'null'] }
+        requestId: { type: [string, 'null'] }
+    Report:
+      type: object
+      properties:
+        id: { type: string, example: RG-1029 }
+        location: { type: string, example: 'Salt Lake, Kolkata' }
+        damage: { type: string, example: Deep Pothole }
+        severity: { type: string, enum: [minor, moderate, critical] }
+        score: { type: integer, minimum: 1, maximum: 100 }
+        status: { type: string, enum: [open, assigned, repair, resolved] }
+        version: { type: integer, minimum: 1 }
+        confidenceCount: { type: integer, minimum: 1 }
+        assignedCrewId: { type: [string, 'null'] }
+        claimedAt: { type: [integer, 'null'] }
+        locality: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        state: { type: [string, 'null'] }
+        lat: { type: [number, 'null'] }
+        lng: { type: [number, 'null'] }
+        created: { type: integer }
+        updatedAt: { type: integer }
+    ObuPacket:
+      type: object
+      required: [vehicleId, lat, lng, zAxisPeakG, classification]
+      properties:
+        vehicleId: { type: string, example: OBU-ESP32-KOL-01 }
+        lat: { type: number, minimum: -90, maximum: 90, example: 22.5759 }
+        lng: { type: number, minimum: -180, maximum: 180, example: 88.4313 }
+        zAxisPeakG: { type: number, minimum: 0, maximum: 30, example: 2.65 }
+        classification: { type: string, enum: [pothole, speed_breaker] }
+        timestamp: { type: string, format: date-time }
+        signature: { type: string, description: 'Optional HMAC-SHA256 hex digest when OBU_SIGNING_SECRET is set.' }
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthorized:
+      description: Missing, expired, or invalid JWT / OBU signature
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: Optimistic lock, double-dispatch, or in-flight idempotency conflict
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    RateLimited:
+      description: Distributed sliding-window rate limit exceeded
+      headers:
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      summary: Gateway health, Redis status, and cache metrics
+      responses:
+        '200':
+          description: Service healthy
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/XRequestId' }
+  /metrics:
+    get:
+      tags: [System]
+      summary: Prometheus exposition metrics
+      responses:
+        '200':
+          description: Prometheus text format metrics (`http_request_duration_seconds`, `redis_cache_hits_total`, `redis_cache_misses_total`, `optimistic_lock_conflicts_total`, `failover_events_total`, `obu_telemetry_events_total`).
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/auth/config:
+    get:
+      tags: [Auth]
+      summary: Query whether 1-Click Demo login is enabled
+      responses:
+        '200': { description: Demo configuration }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate with administrator credentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Signed 12h JWT token and user profile }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/demo:
+    post:
+      tags: [Auth]
+      summary: Issue sandboxed JWT for 1-Click Demo Access (when ENABLE_DEMO_LOGIN=true)
+      responses:
+        '200': { description: Signed demo JWT token }
+        '403': { description: Demo login disabled in production }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Verify current Bearer token
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Active user profile }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/reports:
+    get:
+      tags: [Reports]
+      summary: List road-damage reports (cached per locality with O(1) generation invalidation)
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: severity, in: query, schema: { type: string, enum: [all, minor, moderate, critical] } }
+        - { name: status, in: query, schema: { type: string, enum: [all, open, assigned, repair, resolved] } }
+        - { name: locality, in: query, schema: { type: string } }
+        - { name: city, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Reports array with `X-Cache` (`HIT`/`MISS`/`BYPASS`) and optional `X-Failover`
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/XRequestId' }
+            X-Failover: { $ref: '#/components/headers/XFailover' }
+    post:
+      tags: [Reports]
+      summary: Create road-damage report (supports 15m/60s geohash dedupe & failover outbox)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location, damage]
+              properties:
+                location: { type: string }
+                damage: { type: string }
+                description: { type: string }
+                locality: { type: string }
+                city: { type: string }
+                state: { type: string }
+                lat: { type: number }
+                lng: { type: number }
+                severity: { type: string, enum: [minor, moderate, critical] }
+      responses:
+        '200':
+          description: Merged onto existing active hazard within 15m / 60s
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '201':
+          description: New report created
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Failover: { $ref: '#/components/headers/XFailover' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/reports/mobile-detection:
+    post:
+      tags: [Reports]
+      summary: Ingest dashcam/mobile detection with spatial-temporal deduplication
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location]
+              properties:
+                deviceId: { type: string }
+                timestamp: { type: string, format: date-time }
+                location:
+                  type: object
+                  required: [latitude, longitude]
+                  properties:
+                    latitude: { type: number }
+                    longitude: { type: number }
+                    accuracy: { type: number }
+                detection:
+                  type: object
+                  properties:
+                    class: { type: string }
+                    confidence: { type: number }
+                    severityScore: { oneOf: [{ type: string }, { type: number }] }
+                telemetry: { type: object }
+      responses:
+        '200': { description: Deduplicated onto existing report (`confidenceCount++`) }
+        '201': { description: Created new report }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/reports/{id}:
+    get:
+      tags: [Reports]
+      summary: Retrieve single report and version ETag
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Report object
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '404': { description: Report not found }
+    delete:
+      tags: [Reports]
+      summary: Delete a report
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Report not found }
+  /api/reports/{id}/claim:
+    post:
+      tags: [Reports]
+      summary: Atomically claim a ticket for a repair crew (prevents double-dispatch)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [crewId]
+              properties:
+                crewId: { type: string, example: F-01 }
+                expectedVersion: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Claimed atomically (`version++`)
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Report not found }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/reports/{id}/advance:
+    patch:
+      tags: [Reports]
+      summary: Advance ticket status (`open -> assigned -> repair -> resolved`) with optimistic lock
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+                crewId: { type: string }
+      responses:
+        '200':
+          description: Status advanced
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Report not found }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/telemetry/obu:
+    post:
+      tags: [Telemetry]
+      summary: Ingest ESP32-S3 / SAE J2735-style OBU metadata packet
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObuPacket' }
+      responses:
+        '200': { description: High-severity pothole deduplicated onto existing hazard }
+        '201': { description: High-severity pothole promoted to active hazard }
+        '202': { description: Non-hazard telemetry recorded (e.g. speed_breaker or low g-force) }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/topology:
+    get:
+      tags: [Topology]
+      summary: Live regional mesh health, Redis/cache/dedupe status, and reconciliation outbox summary
+      responses:
+        '200': { description: Topology status }
+  /api/topology/reconcile/{localitySlug}:
+    post:
+      tags: [Topology]
+      summary: Replay pending post-failover outbox events idempotently to a recovered locality node
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: localitySlug, in: path, required: true, schema: { type: string, example: ballygunge } }
+      responses:
+        '200': { description: Replay execution summary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: No node registered for locality }
+  /api/fleet:
+    get: { tags: [Operations], summary: List fleet repair units, responses: { '200': { description: Fleet list } } }
+  /api/fleet/locations:
+    get: { tags: [Operations], summary: Live GPS coordinates for fleet units, responses: { '200': { description: GPS feed } } }
+  /api/fleet/{id}/status:
+    patch:
+      tags: [Operations]
+      summary: Cycle fleet unit status
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: Updated unit } }
+  /api/workflow:
+    get: { tags: [Operations], summary: Get work-order workflow stages, responses: { '200': { description: Workflow stages } } }
+  /api/workflow/advance:
+    post:
+      tags: [Operations]
+      summary: Advance active workflow stage
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Updated workflow } }
+  /api/notifications:
+    get: { tags: [Operations], summary: List notifications, responses: { '200': { description: Notification list } } }
+  /api/notifications/mark-all-read:
+    post:
+      tags: [Operations]
+      summary: Mark all notifications read
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Updated notifications } }
+  /api/activity:
+    get: { tags: [Operations], summary: Recent operational activity feed, responses: { '200': { description: Activity list } } }
+  /api/settings:
+    get: { tags: [Operations], summary: Get gateway UI settings, responses: { '200': { description: Settings } } }
+    put:
+      tags: [Operations]
+      summary: Update settings
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Updated settings } }
+  /api/stats:
+    get: { tags: [Operations], summary: Aggregated hazard KPI counts, responses: { '200': { description: KPI stats } } }
+  /api/stats/analytics:
+    get: { tags: [Operations], summary: Historical analytics series, responses: { '200': { description: Analytics payload } } }

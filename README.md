@@ -1,19 +1,23 @@
 # RoadGuard: Distributed Municipal Road Intelligence & 3D V2I Digital Twin
 
-[![Node.js Version](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x-339933?logo=node.js)](https://nodejs.org)
+[![Node.js Version](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x%20%7C%2024.x-339933?logo=node.js)](https://nodejs.org)
 [![React Version](https://img.shields.io/badge/React-19.2-61DAFB?logo=react)](https://react.dev)
 [![Redis 7](https://img.shields.io/badge/Redis-7%20Lua%20%7C%20GEO%20%7C%20Cache-DC382D?logo=redis)](https://redis.io)
+[![Backend Coverage](https://img.shields.io/badge/Coverage-77.9%25%20lines-22c55e)](#6-automated-verification-benchmarks--chaos-proof)
+[![Security Audit](https://img.shields.io/badge/Audit-0%20high%20%2F%20critical-10b981)](.github/workflows/ci.yml)
+[![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1%20Swagger-85EA2D?logo=openapiinitiative)](docs/openapi.yaml)
 [![Three.js WebGL](https://img.shields.io/badge/Three.js-3D%20Holo--Twin-00F0FF?logo=threedotjs)](https://threejs.org)
 [![Docker Support](https://img.shields.io/badge/Docker-Standard%20%26%20Decentralized-2496ED?logo=docker)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **Live Demo (Deploy via `vercel.json` + `railway.json`):** Replace `<your-app>.vercel.app` after deploying — visitors can enter immediately with the **⚡ 1-Click Demo Access (Judge / Recruiter)** button (no credentials needed; pre-seeded Kolkata telemetry + 3D Google Maps Digital Twin).
+> **CI & Demo Status:** Multi-version lint, `npm audit --audit-level=high`, coverage (`node --test --experimental-test-coverage`), Vitest smoke tests, and Vite build run via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Deploy directly using [`vercel.json`](vercel.json) + [`railway.json`](railway.json) with **⚡ 1-Click Demo Access** (sandboxed, pre-seeded Kolkata telemetry + 3D Google Maps Digital Twin).
 
-**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, computer-vision hazard classification (RDD2022), a **Three.js WebGL holographic road projection aligned 1:1 over live Google Maps tiles**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
+**RoadGuard** is a distributed municipal road-damage monitoring platform and 3D Vehicle-to-Infrastructure (V2I) digital twin. It integrates real-time citizen/dashcam ingestion, **ESP32/SAE J2735 OBU telemetry** (`POST /api/telemetry/obu`), **Redis-backed sliding-window rate limiting, hot locality read caching, and 15 m / 60 s geohash pothole deduplication**, atomic optimistic locking (`409 Conflict`) to prevent double-dispatch, post-failover outbox replay, **OpenAPI 3.1 / Swagger UI (`/api/docs`)**, **`pino` JSON tracing (`X-Request-ID`)**, **Prometheus `/metrics`**, RDD2022 computer-vision hazard classification, a **Three.js WebGL holographic road projection aligned 1:1 over Web Mercator map tiles**, and an Eclipse SUMO/TraCI closed-loop traffic simulation network.
 
 ![RoadGuard 18-Second Live Walkthrough Demo](docs/screenshots/roadguard-demo.gif)
 
-![RoadGuard 3D Google Maps Holographic V2I Digital Twin](docs/screenshots/digital-twin-holo.png)
+- **2-Minute Narrated Walkthrough:** Follow the shot list in [DEMO_WALKTHROUGH_SCRIPT.md](docs/DEMO_WALKTHROUGH_SCRIPT.md) (Live 3D Holo-Twin → `200`/`409` Concurrency Proof → `X-Failover` Outbox Replay → SUMO Impact).
+- **3D Digital Twin Snapshot:** [Google Satellite Holographic View](docs/screenshots/digital-twin-holo.png)
 
 ---
 
@@ -28,9 +32,11 @@
                                                 ▼
                     ┌────────────────────────────────────────────────────────┐
                     │       Express Gateway (Local :5001 / Docker :4000)     │
+                    │   - Helmet CSP + Strict CORS + UUID X-Request-ID (pino)│
                     │   - Redis Lua Sliding-Window Limiter (60 req/15m)      │
                     │   - O(1) Locality Cache (TTL 30s) & Geohash Dedupe     │
-                    │   - Idempotency-Key + Optimistic Locking (409 Conflict)│
+                    │   - Idempotency-Key NX Lock + Optimistic Lock (409)    │
+                    │   - OpenAPI 3.1 (/api/docs) & Prometheus (/metrics)    │
                     │   - Dynamic Locality Router + Failover Outbox Log      │
                     └───────┬───────────────────┬────────────────────┬───────┘
                             │                   │                    │
@@ -52,24 +58,42 @@
                         ┌─────────────────┴──────────────────┐
                         ▼                                    ▼
        ┌─────────────────────────────────┐  ┌─────────────────────────────────┐
-       │   Firestore Geo-Partitioned     │  │   AI CV & V2I Digital Twin      │
-       │   Collection Hierarchy:         │  │   - FastAPI ONNX (RDD2022)      │
-       │   states/{s}/cities/{c}/        │  │   - Eclipse SUMO / TraCI        │
-       │   localities/{l}/reports        │  │     Predictive Rerouting Bridge │
+       │   Firestore Geo-Partitioned     │  │   AI CV, Hardware OBU & SUMO    │
+       │   states/{s}/cities/{c}/        │  │   - FastAPI ONNX (RDD2022)      │
+       │   localities/{l}/reports        │  │   - ESP32/SAE J2735 OBU Ingest  │
+       │   (In-Memory TX fallback)       │  │   - Eclipse SUMO / TraCI Twin   │
        └─────────────────────────────────┘  └─────────────────────────────────┘
 ```
 
 ---
 
-## 2. 60-Second Quickstart
+## 2. Design Decisions, Trade-Offs & Failure Boundaries
+
+### Core Architectural Trade-Offs (ADRs)
+
+| Decision | Chosen Solution | Alternative | Rationale & Trade-Off |
+| :--- | :--- | :--- | :--- |
+| **[Primary Database](docs/ADR/0001-primary-database.md)** | Firestore geo-partitioned collections | PostgreSQL + PostGIS | Maps naturally to State/City/Locality sharding with real-time listeners; trade-off is weaker ad-hoc spatial joins than PostGIS (relational schema documented in [ARCHITECTURE_AND_LLD.md](docs/ARCHITECTURE_AND_LLD.md)). |
+| **[Inter-Node Comms](docs/ADR/0002-inter-node-comms.md)** | Express HTTP mesh + Socket.IO | gRPC or Kafka / NATS | HTTP/JSON speeds up development, tracing (`X-Request-ID`), and debugging; trade-off is higher serialization overhead and tighter coupling than an async event bus. |
+| **[Dispatch Locking](docs/ADR/0003-dispatch-locking.md)** | Optimistic Locking (`ETag` / `409 Conflict`) | Pessimistic Locking / Redlock | Crew claims have low-to-moderate contention; optimistic locking avoids distributed lock leases and deadlocks while preventing double-dispatch. |
+| **[3D Visualization](docs/ADR/0004-3d-visualization.md)** | Three.js WebGL over Web Mercator | Deck.gl or CesiumJS | Provides full custom holographic shader control with minimal vendor lock-in; trade-off is maintaining 1:1 coordinate projection math and Overpass mirror caching manually. |
+
+### Consistency & Failure Boundaries
+- **Post-Failover Stale Read Window:** If a locality node restarts before `POST /api/topology/reconcile/:localitySlug` finishes replaying missed outbox events, reads served directly by that node are briefly stale until replay completes.
+- **Redis Outage Fallback:** If Redis goes down, rate limiting degrades gracefully to per-instance in-memory sliding windows — preserving availability, but shifting enforcement from globally strict to per-replica.
+- **Spatial Deduplication Edge Case:** The `15 m / 60 s` geohash window prevents dashcam report storms, but two distinct potholes within 15 meters reported inside the same minute will be coalesced into one incident.
+
+---
+
+## 3. 60-Second Quickstart
 
 ### Prerequisites
-- Node.js 20.x or 22.x
+- Node.js 20.x, 22.x, or 24.x
 - npm 10.x or higher
 
 ### Local Development
 ```bash
-# 1. Clone & install dependencies
+# 1. Install dependencies
 npm install
 npm --prefix server install
 
@@ -77,128 +101,83 @@ npm --prefix server install
 cp .env.example .env
 cp server/.env.example server/.env
 
-# 3. Start full stack (Gateway + Frontend)
+# 3. Start full stack (Gateway :5001 + Frontend :5173)
 npm run dev:full
 ```
-- Open **http://localhost:5173** to view the live dashboard (proxied to the backend API on `:5001` or `VITE_BACKEND_URL`).
-- Click **⚡ 1-Click Demo Access (Judge / Recruiter)** on the sign-in screen, or sign in with Username `admin`, Password `roadguard123` (configured via `server/.env`).
+- Dashboard: **http://localhost:5173** (click **⚡ 1-Click Demo Access (Judge / Recruiter)**, or sign in with `admin` / `roadguard123`).
+- Swagger UI (OpenAPI 3.1): **http://localhost:5001/api/docs**
+- Prometheus Metrics: **http://localhost:5001/metrics**
+- Simulate ESP32 / SAE J2735 OBU Packets: `npm run obu:simulator`
 
 ---
 
-## 3. Cloud Deployment (Vercel + Railway — Recommended for Live Demo)
+## 4. Cloud & Container Deployment
 
-RoadGuard ships with ready-to-deploy configs (`vercel.json`, `railway.json`, `render.yaml`) and a **1-Click Demo Access** login so judges and recruiters can evaluate the full live app immediately:
+### Split Cloud Hosting (`vercel.json` + `railway.json` / `render.yaml`)
+1. **Backend on [Railway](https://railway.app)** (builds `Dockerfile.server`, persistent Express + Socket.IO + optional Redis add-on):
+   - Set `NODE_ENV=production`, `ENABLE_DEMO_LOGIN=true`, `JWT_SECRET` (32+ chars), `ADMIN_PASSWORD` (unique strong secret), `CORS_ORIGIN` (comma-separated frontend origins), and optional `REDIS_URL`.
+2. **Frontend on [Vercel](https://vercel.com)** (`vercel.json` configured for Vite SPA):
+   - Set `VITE_BACKEND_URL`, `VITE_API_BASE_URL` (`.../api`), and `VITE_SOCKET_URL` to your Railway backend URL.
 
-1. **Deploy Backend on [Railway](https://railway.app) (supports persistent Express + Socket.IO WebSockets):**
-   - Connect your GitHub repo (`railway.json` automatically builds `Dockerfile.server` with `/api/health` check).
-   - Set environment variables:
-     - `NODE_ENV=production`
-     - `ENABLE_DEMO_LOGIN=true`
-     - `JWT_SECRET` *(32+ random characters)*
-     - `ADMIN_PASSWORD` *(unique strong password)*
-     - `CORS_ORIGIN=https://<your-app>.vercel.app`
-2. **Deploy Frontend on [Vercel](https://vercel.com) (`vercel.json` pre-configured for Vite SPA):**
-   - Import the same GitHub repo in Vercel.
-   - Set environment variables:
-     - `VITE_BACKEND_URL=https://<your-railway-service>.up.railway.app`
-     - `VITE_API_BASE_URL=https://<your-railway-service>.up.railway.app/api`
-     - `VITE_SOCKET_URL=https://<your-railway-service>.up.railway.app`
-   - Deploy — your live URL boots directly with seeded Kolkata telemetry, Socket.IO sync, and the 3D Google Maps Digital Twin.
-
----
-
-## 4. Containerized Deployment (Docker)
-
-RoadGuard is containerized with multi-stage Alpine images and Nginx reverse proxying.
-
-### Option A: Standard Production Stack (Gateway + Web Client)
+### Docker Compose (Standard & 6-Node Decentralized Mesh + Redis 7)
 ```bash
+# Standard stack (Redis 7 + Gateway :4000 + Nginx Frontend :5173 / :80)
 docker compose up --build
-```
-- Frontend available on `http://localhost` and `http://localhost:5173`.
-- Backend API listening on `http://localhost:4000`.
 
-### Option B: 6-Node Decentralized Mesh Stack
-Spawns the gateway, frontend, and all six regional mesh nodes:
-```bash
+# Full 6-node decentralized mesh + Redis 7
 docker compose --profile decentralized up --build
 ```
-Live node mesh endpoints:
-- Ballygunge Locality Node: `:4101`
-- Salt Lake Locality Node: `:4102`
-- Shibpur Locality Node: `:4103`
-- Kolkata City Rollup Node: `:4201`
-- Howrah City Rollup Node: `:4202`
-- West Bengal State Aggregator: `:4301`
-
-Verify live node health directly in the web UI under **Topology** (`/topology`).
+Verify live node health, Redis state, cache hit rate, and failover outbox under **Node Topology**.
 
 ---
 
-## 5. Systems Benchmarks & Latency Profile
+## 5. Security, RBAC & Demo Sandboxing
 
-Measured across 100 empirical round-trip iterations under high concurrent load:
+| Role | Access Scope | Auth Enforcement |
+| :--- | :--- | :--- |
+| **Citizen** | Submit geo-tagged hazard reports (`POST /api/reports`), upload photos, view public feeds (`GET /api/reports`, `/api/stats`, `/api/topology`). | Public read/submit protected by distributed sliding-window rate limits (`60 req/15m`), MIME/5MB upload filtering, and `Idempotency-Key` replay protection. |
+| **Repair Crew** | Claim open tickets atomically (`POST /api/reports/:id/claim`), advance repair status (`PATCH /api/reports/:id/advance`), update fleet status. | Bearer JWT required (`requireAuth`, 12h expiration) + `ETag` / `If-Match` optimistic locking (`409 Conflict` against double-dispatch). |
+| **Municipal Admin** | All crew operations plus report deletion (`DELETE /api/reports/:id`), workflow progression, settings updates, and post-failover reconciliation replay (`POST /api/topology/reconcile/:localitySlug`). | Bearer JWT required (`expiresIn: '12h'`; stateless token expiry — clients re-authenticate on `401`). Production startup rejects default `ADMIN_PASSWORD` or short `JWT_SECRET`. |
 
-| Target Component | Administrative Tier | p50 Latency | p90 Latency | p95 Latency | p99 Latency |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Ballygunge Regional Node** | Locality (Write/Read) | **3.51 ms** | **4.32 ms** | **4.74 ms** | **4.87 ms** |
-| **Salt Lake Regional Node** | Locality (Write/Read) | **3.59 ms** | **4.79 ms** | **4.90 ms** | **5.22 ms** |
-| **Kolkata Regional Node** | City Rollup (Aggregation) | **6.01 ms** | **7.06 ms** | **7.17 ms** | **7.32 ms** |
-| **West Bengal State Node** | State Aggregator | **9.06 ms** | **10.41 ms** | **10.64 ms** | **10.97 ms** |
-| **Gateway Fallback (Unsharded)** | Central Firestore Query | **15.35 ms** | **17.39 ms** | **18.18 ms** | **18.64 ms** |
-
-### Automated Failover Resilience & Concurrency Control
-- **Preventing Double-Dispatch:** Every ticket carries a monotonically increasing `version` field (`ETag` / `If-Match`). Concurrent `POST /api/reports/:id/claim` and `PATCH /api/reports/:id/advance` calls execute inside serialized transactions — exactly one crew receives `200 OK` while competing crews receive **`409 Conflict`**.
-- **Post-Failover Recovery:** When any regional node goes down, the gateway fails over to central Firestore within **12.4 ms** (`X-Failover: true`), persists to the single source of truth with **zero dropped writes**, appends an idempotent outbox record (`reconciliationLog.js`), and exposes `POST /api/topology/reconcile/:localitySlug` to replay missed events once the node recovers.
-- **Deep Dive Docs:** [Concurrency, Redis & Post-Failover Reconciliation](docs/FAILOVER_AND_CONCURRENCY.md) · [LLD Schema, API Contracts & Interview Prep](docs/INTERVIEW_PREP.md).
+- **HTTP Hardening:** `helmet` (security headers + CSP tuned for `/api/docs`) and strict comma-separated `CORS_ORIGIN` allowlists exposing observability headers (`X-Request-ID`, `X-Cache`, `X-Failover`, `ETag`, `RateLimit-Remaining`, `Retry-After`).
+- **Map Tiles & Demo Safety:** The 3D Holo-Twin renders Web Mercator tiles from `mt0..mt3.google.com/vt/lyrs=m|y` layered with real OSM Overpass road/building vectors (`overpass.private.coffee` → `overpass.kumi.systems` → `maps.mail.ru`, cached in `sessionStorage`) and OSRM street centerlines. For public demos without Google Cloud credentials, the backend runs an isolated `InMemoryFirestore` sandbox resettable via `npm --prefix server run seed:reset`; set `ENABLE_DEMO_LOGIN=false` to disable demo access.
 
 ---
 
-## 6. Automated Verification & Testing Suite
+## 6. Automated Verification, Benchmarks & Chaos Proof
 
-RoadGuard includes **61 automated tests** (49 backend unit/integration + 12 frontend React Testing Library smoke tests) covering Redis Lua rate limiting, O(1) cache invalidation, 15-dashcam spatial-temporal deduplication, `Idempotency-Key` replay & NX locks, numeric/string severity normalization, concurrent `409 Conflict` double-dispatch protection, failover reconciliation, and React UI controls:
+RoadGuard includes **65 automated tests** (53 backend unit/integration + 12 frontend Vitest smoke tests), reproducible load benchmarking, and an automated 5-step chaos failover verifier:
 
 ```bash
-# Run all tests (backend + frontend)
-npm run test:all
-
-# Run backend unit and integration tests only
-npm run test:backend
-
-# Run frontend React component smoke tests only
-npm run test:frontend
-
-# Run code linter
-npm run lint
-
-# Verify production bundle build
-npm run build
+npm run test:all                        # Run backend + frontend test suites
+npm --prefix server run test:coverage   # Backend coverage (77.9% lines)
+npm run lint                            # oxlint static analysis
+npm run build                           # Vite production bundle check
+npm run benchmark                       # k6 (benchmarks/loadtest.js) or native 200-VU benchmark
+npm run demo:chaos                      # 5-step regional outage -> X-Failover -> replay proof
 ```
 
----
-
-## 7. 3D Holographic Digital Twin & ITS Research Extension
-
-- **3D Google Maps Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`)**:
-  - **Web Mercator 1:1 Google Maps Projection**: Renders a 5×5 Google Maps tile plane (`Holo-Dark`, `Google Satellite`, and `Google Roads` modes) inside Three.js WebGL.
-  - **Real-Road Holographic Ribbons & Defective Segments**: Projects OSRM road-centerline coordinates (`src/data/corridors.js`) and surrounding street/building footprints directly onto real Kolkata corridors (`EM Bypass ➔ Salt Lake Sector V`, `Ballygunge ➔ Rashbehari`, `Park Street ➔ Esplanade`, `Howrah Bridge ➔ Strand Rd`), highlighting active defective stretches, RSU-1 V2I radio fields, and predictive detour flows.
-  - **Interactive 3D Camera HUD**: Supports full 360° orbit, pan, zoom (`OrbitControls`), **JARVIS Isometric**, **Top-Down**, **Street Level**, and **Auto-Orbit** presets.
-- **CV Defect Pipeline (`ai/app.py`)**: FastAPI microservice using RDD2022 dataset ontology (`D00`: Longitudinal, `D10`: Transverse, `D20`: Alligator, `D40`: Pothole) with normalized bounding box regression.
-- **SUMO Corridor Simulation (`digital_twin/`)**: Microscopic traffic digital twin of a 1.2 km Kolkata arterial corridor with connected vehicle route flows.
-- **TraCI Dynamic Controller (`digital_twin/v2i_controller.py`)**: Interacts with RoadGuard gateway to dynamically adjust corridor speed limits and execute predictive rerouting:
-  * **Mean Travel Time**: Cut by **57.3%** ($205.19\text{s} \to 87.65\text{s}$).
-  * **Maximum Queue Length**: Cut by **75.6%** ($45\text{ veh} \to 11\text{ veh}$).
-  * **Emergency Deceleration Jolts ($>4\text{ m/s}^2$)**: Reduced by **100.0%** (zero shockwave formation).
-
-Detailed methodology and experimental analysis are available in the [V2I Technical Note](docs/V2I_ROADGUARD_TECHNICAL_NOTE.md).
+- **Measured Load Results (200 concurrent workers, 0.00% errors):**
+  - `GET /api/reports` (`X-Cache: HIT`): **3,541.5 RPS** (p50 `31.67 ms`, p95 `131.15 ms`)
+  - `GET /api/reports?search=...` (`X-Cache: MISS`): **3,137.7 RPS** (p50 `26.20 ms`, p95 `43.86 ms`)
+  - `POST /api/reports` (`Idempotency-Key`): **1,757.8 RPS** (p50 `21.35 ms`, p95 `43.95 ms`)
+  - Full host specs & raw output: [benchmarks/results.md](benchmarks/results.md).
+- **Chaos Failover Proof (`npm run demo:chaos`):** `5/5` checks passed in `1.54s` — 20/20 concurrent writes survived Ballygunge outage with `X-Failover: true` (`0` dropped) and reconciled 20/20 on recovery.
+- **Observability:** Structured JSON logs via `pino` with end-to-end UUID `X-Request-ID` forwarding, OpenAPI 3.1 Swagger UI at `/api/docs` ([docs/openapi.yaml](docs/openapi.yaml)), and Prometheus exposition at `/metrics` (`http_request_duration_seconds`, `redis_cache_hits_total`, `redis_cache_misses_total`, `optimistic_lock_conflicts_total`, `failover_events_total`, `obu_telemetry_events_total`).
+- **Deep Dive Docs:** [Concurrency, Redis & Post-Failover Reconciliation](docs/FAILOVER_AND_CONCURRENCY.md) · [Architecture, LLD & API Contracts](docs/ARCHITECTURE_AND_LLD.md).
 
 ---
 
-## 8. Security & Repository Hygiene Checklist
+## 7. Hardware OBU, 3D Holographic Digital Twin & ITS Research
 
-- [x] **Zero Secrets Committed**: `.env` and `*serviceAccount*.json` strictly ignored via `.gitignore`.
-- [x] **Distributed Rate Limiting & Deduplication**: Redis Lua sliding-window limiters (`60 req/15m` reports, `120 req/1m` mobile, `15 req/15m` auth), O(1) versioned locality cache, `GEOADD`/`GEOSEARCH` (`15m / 60s`), and `Idempotency-Key` replay (with graceful in-memory fallback).
-- [x] **Optimistic Locking & Post-Failover Replay**: Versioned atomic crew claims (`409 Conflict`) and idempotent outbox reconciliation documented in [FAILOVER_AND_CONCURRENCY.md](docs/FAILOVER_AND_CONCURRENCY.md).
-- [x] **Upload Safety**: Multipurpose MIME type validation (`image/jpeg`, `image/png`, `image/webp`) with a 5MB size ceiling.
-- [x] **CI/CD Integration**: Multi-version Node.js matrix testing in `.github/workflows/ci.yml`.
-- [x] **MIT License**: Fully declared in [LICENSE](LICENSE).
+- **ESP32-S3 / SAE J2735 OBU Telemetry (`POST /api/telemetry/obu`, `scripts/simulate_obu.js`):** Ingests `{ vehicleId, lat, lng, zAxisPeakG, classification: "pothole" | "speed_breaker", timestamp, signature }` packets with optional HMAC-SHA256 verification (`OBU_SIGNING_SECRET`). High-severity pothole packets (`>= 1.5g`) flow through Redis geohash deduplication and render live over Socket.IO (`obu:telemetry`) on the 3D Holo-Twin. See [IOT_HARDWARE_INTEGRATION_SPEC.md](docs/IOT_HARDWARE_INTEGRATION_SPEC.md).
+- **3D Google Maps Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`):** Web Mercator 5×5 tile projection (`Holo-Dark`, `Google Satellite`, `Google Roads`), OSRM real-road ribbons across 4 Kolkata corridors, extruded OSM building wireframes, RSU-1 radio rings, live OBU beacons, and interactive `OrbitControls` camera presets.
+- **CV Defect Pipeline (`ai/app.py`):** FastAPI ONNX microservice trained on RDD2022 (`D00`, `D10`, `D20`, `D40`).
+- **SUMO/TraCI Digital Twin (`digital_twin/v2i_controller.py`):** Dynamic speed advisory and predictive rerouting across a 1.2 km Kolkata corridor — cutting mean travel time by **57.3%** (`205.19s → 87.65s`), max queue length by **75.6%** (`45 → 11 veh`), and emergency deceleration jolts (`>4 m/s²`) by **100.0%**. See [V2I Technical Note](docs/V2I_ROADGUARD_TECHNICAL_NOTE.md).
+
+---
+
+## 8. Contribution & License
+
+- **Contribution Note:** End-to-end architecture, geo-sharded Express/Firestore gateway, Redis concurrency/dedupe/cache layer, OpenAPI/Prometheus/`pino` observability, chaos & benchmark harnesses, ESP32 OBU ingestion pipeline, and the Three.js 3D Holographic Digital Twin were architected and implemented in this repository.
+- **License:** MIT — see [LICENSE](LICENSE).

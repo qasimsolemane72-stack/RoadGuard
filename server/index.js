@@ -1,20 +1,27 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import morgan from 'morgan';
+import helmet from 'helmet';
+import fs from 'node:fs';
 import path from 'node:path';
+import { load as loadYaml } from 'js-yaml';
+import swaggerUi from 'swagger-ui-express';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
 
 import { initDB } from './db.js';
 import { attachUser } from './middleware/auth.js';
+import { requestContext } from './middleware/requestContext.js';
 import { UPLOAD_DIR } from './upload.js';
 import { getRedisClient, getRedisStatus } from './lib/redisClient.js';
 import { getCacheMetrics } from './lib/localityCache.js';
+import { logger } from './lib/logger.js';
+import { renderMetrics, metricsContentType } from './lib/metrics.js';
 
 import authRouter from './routes/auth.js';
 import reportsRouter from './routes/reports.js';
+import telemetryRouter from './routes/telemetry.js';
 import fleetRouter from './routes/fleet.js';
 import workflowRouter from './routes/workflow.js';
 import notificationsRouter from './routes/notifications.js';
@@ -38,6 +45,20 @@ if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_PASSWORD || pro
   throw new Error('Set a unique ADMIN_PASSWORD in production.');
 }
 
+function loadOpenApiSpec() {
+  const candidates = [
+    path.join(__dirname, 'docs', 'openapi.yaml'),
+    path.join(__dirname, '..', 'docs', 'openapi.yaml'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      const raw = fs.readFileSync(file, 'utf8');
+      return { raw, spec: loadYaml(raw) };
+    }
+  }
+  return { raw: '', spec: { openapi: '3.1.0', info: { title: 'RoadGuard API', version: '1.0.0' }, paths: {} } };
+}
+
 async function main() {
   await initDB({ adminUsername: ADMIN_USERNAME, adminPassword: ADMIN_PASSWORD });
   getRedisClient();
@@ -46,12 +67,29 @@ async function main() {
   const httpServer = createServer(app);
   const io = new SocketIOServer(httpServer, { cors: { origin: corsOriginOption } });
 
-  app.use(cors({ origin: corsOriginOption }));
-  app.use(morgan('dev'));
+  // Security headers (CSP adjusted so Swagger UI at /api/docs renders cleanly)
+  app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'https:'],
+      },
+    },
+  }));
+  app.use(cors({
+    origin: corsOriginOption,
+    exposedHeaders: ['X-Request-ID', 'X-Cache', 'X-Cache-Store', 'X-Cache-TTL', 'X-Failover', 'X-Idempotent-Replay', 'ETag', 'RateLimit-Remaining', 'Retry-After'],
+  }));
+  app.use(requestContext);
   app.use(express.json());
   app.use(attachUser);
   app.use('/uploads', express.static(UPLOAD_DIR));
   app.use(express.static(path.join(__dirname, 'public')));
+
+  const { raw: openApiYaml, spec: openApiSpec } = loadOpenApiSpec();
 
   app.get('/api/health', (_req, res) => res.json({
     ok: true,
@@ -60,8 +98,20 @@ async function main() {
     cache: getCacheMetrics(),
   }));
 
+  app.get('/metrics', async (_req, res) => {
+    res.setHeader('Content-Type', metricsContentType());
+    res.send(await renderMetrics());
+  });
+
+  app.get('/api/openapi.yaml', (_req, res) => {
+    res.setHeader('Content-Type', 'application/yaml');
+    res.send(openApiYaml);
+  });
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, { customSiteTitle: 'RoadGuard OpenAPI 3.1 Docs' }));
+
   app.use('/api/auth', authRouter);
   app.use('/api/reports', reportsRouter(io));
+  app.use('/api/telemetry', telemetryRouter(io));
   app.use('/api/fleet', fleetRouter(io));
   app.use('/api/workflow', workflowRouter(io));
   app.use('/api/notifications', notificationsRouter(io));
@@ -72,10 +122,10 @@ async function main() {
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
-  app.use((err, _req, res, _next) => {
-    console.error(err);
+  app.use((err, req, res, _next) => {
+    (req.log || logger).error({ err }, 'unhandled request error');
     const status = err.status || 400;
-    res.status(status).json({ error: err.message || 'Unexpected server error' });
+    res.status(status).json({ error: err.message || 'Unexpected server error', requestId: req.id || null });
   });
 
   io.on('connection', (socket) => {
@@ -83,15 +133,23 @@ async function main() {
   });
 
   httpServer.listen(PORT, () => {
-    console.log(`RoadGuard API listening on http://localhost:${PORT}`);
-    console.log(`Mobile capture page: http://localhost:${PORT}/mobile.html (use your LAN IP + HTTPS tunnel for a real phone)`);
-    console.log(`Socket.IO real-time channel ready`);
-    console.log(`Firestore backend: geo-sharded by state/city/locality`);
-    if (process.env.NODE_ENV !== 'production') console.log(`Development admin login -> username: "${ADMIN_USERNAME}" (set ADMIN_PASSWORD in server/.env)`);
+    logger.info(
+      {
+        port: Number(PORT),
+        docsUrl: `http://localhost:${PORT}/api/docs`,
+        metricsUrl: `http://localhost:${PORT}/metrics`,
+        mobileUrl: `http://localhost:${PORT}/mobile.html`,
+        redis: getRedisStatus().mode,
+      },
+      'RoadGuard API gateway started'
+    );
+    if (process.env.NODE_ENV !== 'production') {
+      logger.info({ adminUsername: ADMIN_USERNAME }, 'development admin login enabled (set ADMIN_PASSWORD in server/.env)');
+    }
   });
 }
 
 main().catch((err) => {
-  console.error('Failed to start RoadGuard API:', err);
+  logger.fatal({ err }, 'Failed to start RoadGuard API');
   process.exit(1);
 });

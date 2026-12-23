@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getRedisClient } from './redisClient.js';
 import { slugify } from './geo.js';
+import { redisCacheHitsTotal, redisCacheMissesTotal } from './metrics.js';
 
 /**
  * Hot Locality Read Cache using O(1) versioned generation keys.
@@ -60,9 +61,11 @@ export async function getCachedReports({ scope, filters }) {
       const raw = await redis.get(key);
       if (raw !== null && raw !== undefined) {
         metrics.hits += 1;
+        redisCacheHitsTotal.inc({ store: 'redis', scope });
         return { hit: true, store: 'redis', payload: JSON.parse(raw), key };
       }
       metrics.misses += 1;
+      redisCacheMissesTotal.inc({ store: 'redis', scope });
       return { hit: false, store: 'redis', payload: null, key };
     } catch {
       // Fall through to memory cache
@@ -72,10 +75,12 @@ export async function getCachedReports({ scope, filters }) {
   const entry = memoryEntries.get(key);
   if (entry && entry.expiresAt > Date.now()) {
     metrics.hits += 1;
+    redisCacheHitsTotal.inc({ store: 'memory', scope });
     return { hit: true, store: 'memory', payload: JSON.parse(entry.value), key };
   }
   if (entry) memoryEntries.delete(key);
   metrics.misses += 1;
+  redisCacheMissesTotal.inc({ store: 'memory', scope });
   return { hit: false, store: 'memory', payload: null, key };
 }
 

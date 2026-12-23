@@ -119,3 +119,30 @@ export function validateClaimPayload(req, res, next) {
   }
   next();
 }
+
+/**
+ * Validate ESP32 / SAE J2735-style OBU telemetry payload.
+ */
+export function validateObuTelemetryPayload(req, res, next) {
+  const { vehicleId, lat, lng, zAxisPeakG, classification } = req.body || {};
+
+  if (!vehicleId || typeof vehicleId !== 'string' || !vehicleId.trim()) {
+    return res.status(400).json({ error: 'vehicleId is required and must be a non-empty string' });
+  }
+  if (vehicleId.trim().length > 64) {
+    return res.status(400).json({ error: 'vehicleId exceeds maximum length of 64 characters' });
+  }
+  if (typeof lat !== 'number' || Number.isNaN(lat) || lat < -90 || lat > 90) {
+    return res.status(400).json({ error: 'lat must be a valid number between -90 and 90' });
+  }
+  if (typeof lng !== 'number' || Number.isNaN(lng) || lng < -180 || lng > 180) {
+    return res.status(400).json({ error: 'lng must be a valid number between -180 and 180' });
+  }
+  if (typeof zAxisPeakG !== 'number' || Number.isNaN(zAxisPeakG) || zAxisPeakG < 0 || zAxisPeakG > 30) {
+    return res.status(400).json({ error: 'zAxisPeakG must be a valid number between 0 and 30' });
+  }
+  if (!['pothole', 'speed_breaker'].includes(classification)) {
+    return res.status(400).json({ error: 'classification must be one of: pothole, speed_breaker' });
+  }
+  next();
+}

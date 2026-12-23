@@ -15,6 +15,7 @@ import Topology from './pages/Topology';
 import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import DigitalTwin from './pages/DigitalTwin';
+import IoTHub from './pages/IoTHub';
 
 const PAGES = {
   dashboard: Dashboard,
@@ -25,6 +26,7 @@ const PAGES = {
   workorders: WorkOrders,
   analytics: Analytics,
   topology: Topology,
+  iothub: IoTHub,
   alerts: Notifications,
   settings: Settings,
 };

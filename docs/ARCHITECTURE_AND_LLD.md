@@ -1,6 +1,6 @@
-# RoadGuard: Eternal (Zomato & Blinkit) Interview Prep Guide
+# RoadGuard: Architecture, LLD & API Contracts
 
-Focused non-DSA prep aligned with the upgraded RoadGuard codebase: relational schema modeling, REST & WebSocket API contracts, real-time trade-offs, a crisp 2-minute pitch, and 3 concrete ownership stories grounded in real engineering decisions from this repository.
+Low-level design reference for RoadGuard: relational schema modeling, REST & WebSocket API contracts, real-time transport trade-offs, system walkthrough, and key engineering trade-offs grounded in the production codebase.
 
 ---
 

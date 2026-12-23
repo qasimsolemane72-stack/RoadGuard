@@ -295,4 +295,84 @@ describe('API Gateway Integration Tests', () => {
       assert.ok(topo.body.reconciliation);
     });
   });
+
+  describe('Observability, OpenAPI 3.1 & ESP32 OBU Telemetry', () => {
+    it('propagates X-Request-ID correlation headers across responses', async () => {
+      const generated = await request(app).get('/api/health');
+      assert.ok(generated.headers['x-request-id']);
+
+      const custom = await request(app)
+        .get('/api/health')
+        .set('X-Request-ID', 'trace-abc-123');
+      assert.equal(custom.headers['x-request-id'], 'trace-abc-123');
+    });
+
+    it('exposes Prometheus metrics at GET /metrics with all required counters', async () => {
+      const res = await request(app).get('/metrics');
+      assert.equal(res.status, 200);
+      assert.ok(res.text.includes('http_request_duration_seconds'));
+      assert.ok(res.text.includes('redis_cache_hits_total'));
+      assert.ok(res.text.includes('redis_cache_misses_total'));
+      assert.ok(res.text.includes('optimistic_lock_conflicts_total'));
+      assert.ok(res.text.includes('failover_events_total'));
+    });
+
+    it('serves Swagger UI at GET /api/docs/', async () => {
+      const res = await request(app).get('/api/docs/');
+      assert.equal(res.status, 200);
+      assert.ok(res.text.includes('swagger-ui'));
+    });
+
+    it('ingests ESP32/SAE-J2735 OBU telemetry packets and routes high-severity potholes through geohash dedupe', async () => {
+      // Speed breaker -> recorded as 202, not promoted to pothole report
+      const sb = await request(app)
+        .post('/api/telemetry/obu')
+        .send({
+          vehicleId: 'OBU-ESP32-TEST-1',
+          lat: 22.5759,
+          lng: 88.4313,
+          zAxisPeakG: 1.4,
+          classification: 'speed_breaker',
+          timestamp: new Date().toISOString(),
+        });
+      assert.equal(sb.status, 202);
+      assert.equal(sb.body.promoted, false);
+
+      // Two high-severity pothole packets at same coordinates -> 201 then 200 deduplicated
+      const p1 = await request(app)
+        .post('/api/telemetry/obu')
+        .send({
+          vehicleId: 'OBU-ESP32-TEST-1',
+          lat: 22.575925,
+          lng: 88.431324,
+          zAxisPeakG: 2.8,
+          classification: 'pothole',
+          timestamp: new Date().toISOString(),
+        });
+      assert.equal(p1.status, 201);
+      assert.equal(p1.body.promoted, true);
+      assert.equal(p1.body.report.severity, 'critical');
+
+      const p2 = await request(app)
+        .post('/api/telemetry/obu')
+        .send({
+          vehicleId: 'OBU-ESP32-TEST-2',
+          lat: 22.57593,
+          lng: 88.43133,
+          zAxisPeakG: 2.5,
+          classification: 'pothole',
+          timestamp: new Date().toISOString(),
+        });
+      assert.equal(p2.status, 200);
+      assert.equal(p2.body.deduplicated, true);
+      assert.equal(p2.body.reportId, p1.body.reportId);
+      assert.equal(p2.body.report.confidenceCount, 2);
+
+      // Invalid payload rejected with 400
+      const bad = await request(app)
+        .post('/api/telemetry/obu')
+        .send({ vehicleId: 'OBU-1', lat: 22.5, lng: 88.4, zAxisPeakG: 2.0, classification: 'meteor' });
+      assert.equal(bad.status, 400);
+    });
+  });
 });

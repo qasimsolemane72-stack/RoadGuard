@@ -134,6 +134,7 @@ export default function DigitalTwin() {
           cameraPreset={cameraPreset}
           autoRotate={autoRotate}
           reports={state.reports || []}
+          obuEvents={state.obuEvents || []}
         />
 
         {/* Camera Presets & Legend */}
@@ -143,6 +144,7 @@ export default function DigitalTwin() {
             <span><b style={{ color: '#38bdf8' }}>●</b> Predictive Detour Reroute</span>
             <span><b style={{ color: '#ff3b5c' }}>◆</b> Hazard / Hard-Braking Zone</span>
             <span><b style={{ color: '#00f0ff' }}>◎</b> RSU-1 V2I Radio Field</span>
+            <span><b style={{ color: '#ff9f1c' }}>◈</b> Live ESP32 OBU ({(state.obuEvents || []).length})</span>
           </div>
 
           <div style={{ display: 'flex', gap: 6 }}>

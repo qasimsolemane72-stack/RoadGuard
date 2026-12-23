@@ -103,4 +103,10 @@ export const api = {
   // Node topology (decentralization + Redis + failover reconciliation proof)
   getTopology: () => request('/topology'),
   reconcileLocality: (localitySlug) => request(`/topology/reconcile/${encodeURIComponent(localitySlug)}`, { method: 'POST' }),
+
+  // IoT Hardware & Telemetry
+  getIoTDevices: () => request('/iot/devices'),
+  getIoTTelemetry: () => request('/iot/telemetry/live'),
+  simulateIoTBump: (payload) => request('/iot/simulate-bump', { method: 'POST', body: payload }),
+  ingestIoT: (payload) => request('/iot/ingest', { method: 'POST', body: payload }),
 };
