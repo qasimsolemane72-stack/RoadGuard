@@ -1,5 +1,6 @@
 # RoadGuard: Distributed Municipal Road Intelligence & 3D V2I Digital Twin
 
+[![CI](https://github.com/qasimsolemane72-stack/RoadGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/qasimsolemane72-stack/RoadGuard/actions/workflows/ci.yml)
 [![Node.js LTS](https://img.shields.io/badge/Node.js-22.x%20%7C%2024.x%20LTS-339933?logo=node.js)](https://nodejs.org)
 [![React Version](https://img.shields.io/badge/React-19.2-61DAFB?logo=react)](https://react.dev)
 [![Redis 7](https://img.shields.io/badge/Redis-7%20Lua%20%7C%20GEO%20%7C%20Cache-DC382D?logo=redis)](https://redis.io)
