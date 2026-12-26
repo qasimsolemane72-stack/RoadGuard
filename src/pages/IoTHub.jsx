@@ -17,12 +17,18 @@ function sourceLabel(source) {
   return 'EDGE IOT';
 }
 
-function isInsecureRemoteUrl(url) {
+function mobileUrlWarning(url) {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(parsed.hostname);
+    if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) {
+      return `Phones cannot reach "${parsed.hostname}" — paste an HTTPS tunnel URL (e.g. cloudflared / ngrok) or your deployed Railway URL.`;
+    }
+    if (parsed.protocol === 'http:') {
+      return 'HTTP on a phone blocks accelerometer & GPS. Use an HTTPS tunnel (cloudflared / ngrok) or Railway HTTPS URL.';
+    }
+    return '';
   } catch {
-    return false;
+    return 'Enter a valid full URL ending in /mobile.html.';
   }
 }
 
@@ -369,7 +375,7 @@ export default function IoTHub() {
     }
   };
 
-  const showHttpsWarning = isInsecureRemoteUrl(mobileUrl);
+  const urlWarning = mobileUrlWarning(mobileUrl);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -747,9 +753,9 @@ export default function IoTHub() {
                     marginBottom: 8,
                   }}
                 />
-                {showHttpsWarning && (
-                  <div style={{ fontSize: 10.5, color: '#ffcf9d', marginBottom: 6 }}>
-                    Use an HTTPS URL (Railway deploy or ngrok) for phone motion &amp; GPS permissions.
+                {urlWarning && (
+                  <div style={{ fontSize: 10.5, color: '#ffcf9d', marginBottom: 6, lineHeight: 1.35 }}>
+                    {urlWarning}
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
