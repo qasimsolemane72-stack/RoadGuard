@@ -23,6 +23,15 @@ export const mobileIngestLimiter = createSlidingWindowLimiter({
   skip: (req) => process.env.NODE_ENV === 'test' && req.headers['x-test-rate-limit'] !== '1',
 });
 
+// Higher-rate limiter for continuous live accelerometer waveform streaming (~6 req/s cap)
+export const iotStreamLimiter = createSlidingWindowLimiter({
+  name: 'iot_stream',
+  windowMs: 1 * 60 * 1000,
+  max: 360,
+  message: { error: 'Rate limit exceeded for live IoT waveform stream.' },
+  skip: (req) => process.env.NODE_ENV === 'test' && req.headers['x-test-rate-limit'] !== '1',
+});
+
 // Distributed Sliding-Window Rate Limiter for auth login attempts (15 req / 15m)
 export const authLimiter = createSlidingWindowLimiter({
   name: 'auth_login',

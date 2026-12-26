@@ -36,6 +36,7 @@ import {
 } from '../lib/idempotency.js';
 import { recordFailoverEvent } from '../lib/reconciliationLog.js';
 import { failoverEventsTotal, optimisticLockConflictsTotal } from '../lib/metrics.js';
+import { recordIoTDeviceActivity } from './iot.js';
 
 /**
  * Gateway router for /api/reports with:
@@ -326,6 +327,36 @@ export default function reportsRouter(io) {
         io.emit('activity:created', result.activityEntry);
         if (result.notification) io.emit('notification:created', result.notification);
       }
+
+      // Mirror real smartphone bumps onto the live IoT oscilloscope & fleet list
+      const peakG = Number(telemetry?.accelZPeak || 2.2);
+      const cleanDeviceId = deviceId || 'MOB-WEB';
+      recordIoTDeviceActivity({
+        deviceId: cleanDeviceId,
+        source: 'mobile',
+        accel: { x: 0.08, y: -0.05, z: Number(peakG.toFixed(2)) },
+        gps: { lat: location.latitude, lng: location.longitude },
+        locality: result.report?.locality || undefined,
+        city: result.report?.city || undefined,
+      });
+      io.emit('iot:telemetry', {
+        deviceId: cleanDeviceId,
+        source: 'mobile',
+        accel: { x: 0.08, y: -0.05, z: Number(peakG.toFixed(2)) },
+        peakG,
+        gps: { lat: location.latitude, lng: location.longitude },
+        isBump: true,
+        timestamp: Date.now(),
+      });
+      io.emit('iot:bump', {
+        deviceId: cleanDeviceId,
+        deviceName: `Connected Smartphone (${cleanDeviceId})`,
+        source: 'mobile',
+        peakG,
+        location: { lat: location.latitude, lng: location.longitude },
+        report: result.report,
+        timestamp: Date.now(),
+      });
 
       const statusCode = result.merged ? 200 : 201;
       const responseBody = {

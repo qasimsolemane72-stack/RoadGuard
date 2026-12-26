@@ -151,7 +151,7 @@ Verify live node health, Redis state, cache hit rate, and failover outbox under 
 
 ## 6. Automated Verification, Benchmarks & Chaos Proof
 
-RoadGuard includes **65 automated tests** (53 backend unit/integration + 12 frontend Vitest smoke tests), reproducible load benchmarking, and an automated 5-step chaos failover verifier:
+RoadGuard includes **67 automated tests** (54 backend unit/integration + 13 frontend Vitest smoke tests), reproducible load benchmarking, and an automated 5-step chaos failover verifier:
 
 ```bash
 npm run test:all                        # Run backend + frontend test suites

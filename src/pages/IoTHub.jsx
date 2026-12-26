@@ -1,66 +1,188 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import { api } from '../api/client';
 import { socket } from '../api/socket';
 
+function defaultMobileUrl() {
+  const backendOrigin = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
+  if (backendOrigin) return `${backendOrigin}/mobile.html`;
+  if (typeof window !== 'undefined') return `${window.location.origin}/mobile.html`;
+  return '/mobile.html';
+}
+
+function sourceLabel(source) {
+  if (source === 'mobile') return 'REAL PHONE';
+  if (source === 'obu') return 'OBU SENSOR';
+  if (source === 'simulator') return 'SIMULATED';
+  return 'EDGE IOT';
+}
+
+function isInsecureRemoteUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export default function IoTHub() {
   const [devices, setDevices] = useState([]);
+  const [loadingDevices, setLoadingDevices] = useState(true);
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [activeTab, setActiveTab] = useState('telemetry'); // 'telemetry' | 'v2x' | 'hardware_spec'
   const [triggerStatus, setTriggerStatus] = useState(null);
-  const [shockwavesCount, setShockwavesCount] = useState(3);
+  const [busyTrigger, setBusyTrigger] = useState(false);
+  const [shockwavesCount, setShockwavesCount] = useState(0);
+  const [lastPeak, setLastPeak] = useState(null);
+  const [liveFeed, setLiveFeed] = useState(null);
   const [rsuStats, setRsuStats] = useState({ latency: 3.2, packets: 18450 });
+  const [mobileUrl, setMobileUrl] = useState(defaultMobileUrl);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   // Canvas Oscilloscope Refs
   const canvasRef = useRef(null);
+  const knownDeviceIdsRef = useRef(new Set());
+  const lastRefreshRef = useRef(0);
+  const liveSampleRef = useRef(null);
   const waveData = useRef({
     az: new Array(120).fill(1.0),
     ax: new Array(120).fill(0.0),
     ay: new Array(120).fill(0.0),
-    currentZPeak: 1.02,
   });
+
+  const loadDevices = useCallback(async () => {
+    try {
+      const res = await api.getIoTDevices();
+      const list = res.devices || [];
+      setDevices(list);
+      knownDeviceIdsRef.current = new Set(list.map((d) => d.id));
+      setSelectedDevice((prev) => {
+        if (!prev) return list[0] || null;
+        return list.find((d) => d.id === prev.id) || list[0] || null;
+      });
+    } catch (err) {
+      setTriggerStatus({ type: 'error', text: `Failed to load IoT fleet: ${err.message}` });
+    } finally {
+      setLoadingDevices(false);
+    }
+  }, []);
 
   // Fetch initial devices
   useEffect(() => {
-    async function load() {
-      try {
-        const res = await api.getIoTDevices();
-        setDevices(res.devices || []);
-        if (res.devices && res.devices.length > 0) {
-          setSelectedDevice(res.devices[0]);
-        }
-      } catch (err) {
-        console.error('Failed to load IoT devices:', err);
-      }
-    }
-    load();
+    let active = true;
+    api.getIoTDevices()
+      .then((res) => {
+        if (!active) return;
+        const list = res.devices || [];
+        setDevices(list);
+        knownDeviceIdsRef.current = new Set(list.map((d) => d.id));
+        setSelectedDevice((prev) => (prev ? list.find((d) => d.id === prev.id) || list[0] || null : list[0] || null));
+      })
+      .catch((err) => {
+        if (active) setTriggerStatus({ type: 'error', text: `Failed to load IoT fleet: ${err.message}` });
+      })
+      .finally(() => {
+        if (active) setLoadingDevices(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Socket.IO event listeners for live IoT bumps and telemetry
+  // Generate local offline QR code whenever mobileUrl changes
   useEffect(() => {
-    function onIoTTelemetry(data) {
-      if (data.accel) {
-        waveData.current.currentZPeak = Math.abs(data.accel.z);
-        if (data.isBump) {
-          setShockwavesCount((prev) => prev + 1);
-          setTriggerStatus({
-            type: 'success',
-            text: `Impact detected from ${data.deviceId}! Peak: ${data.accel.z.toFixed(2)}g`,
-          });
+    let active = true;
+    const trimmed = mobileUrl.trim();
+    if (!trimmed) return () => { active = false; };
+    QRCode.toDataURL(trimmed, {
+      width: 148,
+      margin: 1,
+      color: { dark: '#030b18', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [mobileUrl]);
+
+  // Socket.IO listeners for live smartphone, OBU, and simulator events
+  useEffect(() => {
+    function maybeRefreshFleet(deviceId) {
+      const now = Date.now();
+      if (!deviceId) return;
+      if (!knownDeviceIdsRef.current.has(deviceId) || now - lastRefreshRef.current > 4000) {
+        lastRefreshRef.current = now;
+        loadDevices();
+      }
+    }
+
+    function injectSpike(peakG) {
+      const clamped = Math.min(4.1, Math.max(0.2, Number(peakG) || 1.0));
+      const az = waveData.current.az;
+      const len = az.length;
+      const profile = [0.22, 0.45, 0.72, 1.0, 0.82, 0.54, 0.3];
+      for (let i = 0; i < profile.length; i++) {
+        const idx = len - profile.length + i;
+        if (idx >= 0) {
+          az[idx] = Math.max(az[idx], 1.0 + (clamped - 1.0) * profile[i]);
         }
       }
+    }
+
+    function onIoTTelemetry(data) {
+      if (!data?.accel) return;
+      const ax = Number(data.accel.x ?? 0);
+      const ay = Number(data.accel.y ?? 0);
+      const azRaw = Number(data.accel.z ?? 1.0);
+      const peakG = Number(data.peakG ?? Math.hypot(ax, ay, azRaw));
+      const displayZ = Math.min(4.1, Math.max(0.0, peakG > Math.abs(azRaw) ? peakG : Math.abs(azRaw)));
+
+      liveSampleRef.current = {
+        ax: Math.max(-2, Math.min(2, ax)),
+        ay: Math.max(-2, Math.min(2, ay)),
+        az: displayZ,
+        ts: Date.now(),
+        deviceId: data.deviceId || 'EDGE-DEVICE',
+        source: data.source || 'iot',
+      };
+
+      if (peakG >= 2.0) {
+        injectSpike(peakG);
+      }
+
+      setLiveFeed({
+        deviceId: data.deviceId || 'EDGE-DEVICE',
+        source: data.source || 'iot',
+        peakG: Number(peakG.toFixed(2)),
+        ts: Date.now(),
+      });
+
+      maybeRefreshFleet(data.deviceId);
     }
 
     function onIoTBump(data) {
+      const peakG = Number(data?.peakG ?? 2.85);
+      const src = sourceLabel(data?.source);
       setShockwavesCount((prev) => prev + 1);
-      waveData.current.currentZPeak = data.peakG;
+      setLastPeak({
+        peakG: Number(peakG.toFixed(2)),
+        deviceId: data?.deviceId || 'UNKNOWN',
+        source: data?.source || 'iot',
+        reportId: data?.report?.id || null,
+      });
+      injectSpike(peakG);
       setTriggerStatus({
         type: 'success',
-        text: `Hardware shockwave (> ${data.peakG}g) registered by ${data.deviceId}! Report ID: ${data.report?.id || 'NEW'}`,
+        text: `[${src}] Shockwave ${peakG.toFixed(2)}g from ${data?.deviceId || 'device'} — Report ${data?.report?.id || 'NEW'}`,
       });
-      // Inject spike into oscilloscope wave
-      for (let i = 0; i < 6; i++) {
-        waveData.current.az[waveData.current.az.length - 1 - i] = data.peakG * (1 - i * 0.15);
-      }
+      maybeRefreshFleet(data?.deviceId);
     }
 
     socket.on('iot:telemetry', onIoTTelemetry);
@@ -70,26 +192,41 @@ export default function IoTHub() {
       socket.off('iot:telemetry', onIoTTelemetry);
       socket.off('iot:bump', onIoTBump);
     };
-  }, []);
+  }, [loadDevices]);
 
   // 60 FPS Canvas Oscilloscope Waveform Animation Loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
     let animId;
 
     const render = () => {
       const w = canvas.width;
       const h = canvas.height;
+      const now = Date.now();
+      const live = liveSampleRef.current;
+      const useLive = live && now - live.ts < 1200;
 
-      // Advance wave data with micro-jitter
-      const noise = () => (Math.random() - 0.5) * 0.08;
+      const noise = () => (Math.random() - 0.5) * 0.06;
       const prevAz = waveData.current.az[waveData.current.az.length - 1] || 1.0;
-      // Decay back to 1.0g baseline
-      const nextAz = 1.0 + (prevAz - 1.0) * 0.88 + noise();
-      const nextAx = noise() * 0.6;
-      const nextAy = noise() * 0.5;
+      const prevAx = waveData.current.ax[waveData.current.ax.length - 1] || 0.0;
+      const prevAy = waveData.current.ay[waveData.current.ay.length - 1] || 0.0;
+
+      const targetAz = useLive ? live.az : 1.0;
+      const targetAx = useLive ? live.ax : 0.0;
+      const targetAy = useLive ? live.ay : 0.0;
+
+      const nextAz = useLive
+        ? prevAz + (targetAz - prevAz) * 0.35 + noise() * 0.4
+        : 1.0 + (prevAz - 1.0) * 0.88 + noise();
+      const nextAx = useLive
+        ? prevAx + (targetAx - prevAx) * 0.35 + noise() * 0.25
+        : noise() * 0.5;
+      const nextAy = useLive
+        ? prevAy + (targetAy - prevAy) * 0.35 + noise() * 0.25
+        : noise() * 0.45;
 
       waveData.current.az.shift();
       waveData.current.az.push(nextAz);
@@ -118,9 +255,11 @@ export default function IoTHub() {
         ctx.stroke();
       }
 
-      // Draw Threshold Line at 2.2g
-      // 0g = h - 20, 1g = h/2, 3g = 20
-      const mapGtoY = (g) => h - 30 - ((g / 4.0) * (h - 60));
+      // 0g = h - 24, 4.2g = 24
+      const mapGtoY = (g) => {
+        const clamped = Math.min(4.2, Math.max(-0.5, g));
+        return h - 24 - ((clamped / 4.2) * (h - 48));
+      };
       const thresholdY = mapGtoY(2.2);
 
       ctx.strokeStyle = 'rgba(255, 71, 87, 0.6)';
@@ -133,7 +272,7 @@ export default function IoTHub() {
 
       ctx.font = '10px monospace';
       ctx.fillStyle = '#ff7182';
-      ctx.fillText('⚠ 2.2g POTHOLE TRIGGER THRESHOLD', 12, thresholdY - 6);
+      ctx.fillText('2.2g POTHOLE TRIGGER THRESHOLD', 12, thresholdY - 6);
 
       // Baseline 1.0g line
       const baselineY = mapGtoY(1.0);
@@ -145,7 +284,6 @@ export default function IoTHub() {
       ctx.fillStyle = '#7c9bbd';
       ctx.fillText('1.0g Earth Gravity Baseline', 12, baselineY + 14);
 
-      // Helper to draw a line graph
       const drawChannel = (dataArray, color, lineWidth = 2) => {
         ctx.strokeStyle = color;
         ctx.lineWidth = lineWidth;
@@ -160,13 +298,11 @@ export default function IoTHub() {
         ctx.stroke();
       };
 
-      // Draw Ax (Green), Ay (Yellow), Az (Cyan/Red)
       drawChannel(waveData.current.ax, '#00ff88', 1.5);
       drawChannel(waveData.current.ay, '#ffd700', 1.5);
 
-      // Az channel (highlight red if > 2.0g)
       const currentAz = waveData.current.az[waveData.current.az.length - 1];
-      const azColor = currentAz > 2.0 ? '#ff3838' : '#00e5ff';
+      const azColor = currentAz >= 2.2 ? '#ff3838' : '#00e5ff';
       drawChannel(waveData.current.az, azColor, 2.5);
 
       animId = requestAnimationFrame(render);
@@ -176,7 +312,7 @@ export default function IoTHub() {
     return () => cancelAnimationFrame(animId);
   }, [activeTab]);
 
-  // Periodic simulated telemetry tick
+  // Periodic RSU telemetry snapshot
   useEffect(() => {
     const timer = setInterval(async () => {
       try {
@@ -188,15 +324,23 @@ export default function IoTHub() {
           });
         }
       } catch {
-        // silent fallback
+        // ignore transient poll failures
       }
     }, 4000);
     return () => clearInterval(timer);
   }, []);
 
-  // Simulate hardware bump trigger
+  const fleetCounts = useMemo(() => {
+    const online = devices.filter((d) => d.status === 'online').length;
+    const obus = devices.filter((d) => d.type === 'OBU' || d.type === 'OBU_CV').length;
+    const rsus = devices.filter((d) => d.type === 'RSU').length;
+    const mobiles = devices.filter((d) => d.type === 'MOBILE').length;
+    return { online, obus, rsus, mobiles };
+  }, [devices]);
+
   const handleTriggerBump = async (peakG = 2.85, type = 'Deep Pothole') => {
-    setTriggerStatus({ type: 'loading', text: `Transmitting sensor shockwave (${peakG}g)...` });
+    setBusyTrigger(true);
+    setTriggerStatus({ type: 'loading', text: `Transmitting synthetic shockwave (${peakG.toFixed(2)}g)...` });
     try {
       const res = await api.simulateIoTBump({
         deviceId: selectedDevice?.id || 'OBU-ESP32-KOL-01',
@@ -205,12 +349,27 @@ export default function IoTHub() {
       });
       setTriggerStatus({
         type: 'success',
-        text: `Impact registered! ${res.message}. Stored in locality shard.`,
+        text: `[SIMULATED] ${res.message} — Report ${res.report?.id || 'LOGGED'} (${res.merged ? 'deduplicated' : 'created'}).`,
       });
+      loadDevices();
     } catch (err) {
       setTriggerStatus({ type: 'error', text: `Failed to trigger: ${err.message}` });
+    } finally {
+      setBusyTrigger(false);
     }
   };
+
+  const handleCopyMobileUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(mobileUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      setCopiedUrl(false);
+    }
+  };
+
+  const showHttpsWarning = isInsecureRemoteUrl(mobileUrl);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -230,7 +389,7 @@ export default function IoTHub() {
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 22 }}>📡</span>
             <h2 style={{ margin: 0, color: '#eaf4ff', fontSize: 20, letterSpacing: '0.5px' }}>
               Connected IoT Hardware &amp; Edge Telemetry Hub
@@ -246,21 +405,20 @@ export default function IoTHub() {
                 fontWeight: 700,
               }}
             >
-              ETSI-ITS-G5 / C-V2X + MQTT BROKER
+              ETSI-ITS-G5 / C-V2X + W3C DEVICEMOTION
             </span>
           </div>
           <p style={{ margin: 0, color: '#7c9bbd', fontSize: 13 }}>
-            End-to-End Cyber-Physical Edge Layer: ESP32 OBU Sensors, MPU6050 6-DOF IMU, NEO-M8N GNSS,
-            5.9 GHz DSRC Roadside Units, and W3C DeviceMotion Phone Ingestion.
+            Real-time oscilloscope driven by connected smartphones, ESP32/SAE J2735 OBUs, and synthetic test triggers through the same Socket.IO &amp; Redis dedupe pipeline.
           </p>
         </div>
 
         {/* Tab Navigation */}
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {[
-            { id: 'telemetry', label: '📊 Live Sensor Oscilloscope' },
-            { id: 'v2x', label: '🛰 V2X Packet Inspector' },
-            { id: 'hardware_spec', label: '🔧 Hardware Pinout Spec' },
+            { id: 'telemetry', label: 'Live Sensor Oscilloscope' },
+            { id: 'v2x', label: 'V2X Packet Inspector' },
+            { id: 'hardware_spec', label: 'Hardware Pinout Spec' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -274,7 +432,6 @@ export default function IoTHub() {
                 fontWeight: 700,
                 fontSize: 12,
                 cursor: 'pointer',
-                transition: 'all 0.15s',
               }}
             >
               {tab.label}
@@ -290,22 +447,26 @@ export default function IoTHub() {
             Connected Edge Hardware
           </div>
           <div style={{ fontSize: 24, fontWeight: 800, color: '#00e5ff', marginTop: 4 }}>
-            {devices.length || 4} Devices Online
+            {loadingDevices ? '—' : `${fleetCounts.online} Online / ${devices.length} Total`}
           </div>
           <div style={{ color: '#00ff88', fontSize: 11, marginTop: 4 }}>
-            ● 2 OBUs | 1 RSU | 1 Mobile Unit
+            {loadingDevices
+              ? 'Loading registry…'
+              : `${fleetCounts.obus} OBUs · ${fleetCounts.rsus} RSU · ${fleetCounts.mobiles} Mobile`}
           </div>
         </div>
 
         <div style={{ background: '#07182d', border: '1px solid #13395d', borderRadius: 10, padding: '14px 18px' }}>
           <div style={{ color: '#7c9bbd', fontSize: 11, fontWeight: 600, textTransform: 'uppercase' }}>
-            Pothole Shockwaves Logged
+            Shockwaves Logged (Session)
           </div>
           <div style={{ fontSize: 24, fontWeight: 800, color: '#ff4757', marginTop: 4 }}>
             {shockwavesCount} Spike Events
           </div>
           <div style={{ color: '#ff7182', fontSize: 11, marginTop: 4 }}>
-            ▲ Vertical acceleration &gt; 2.2g
+            {lastPeak
+              ? `Last: ${lastPeak.peakG.toFixed(2)}g (${lastPeak.deviceId})`
+              : 'Trigger button or shake phone'}
           </div>
         </div>
 
@@ -329,17 +490,19 @@ export default function IoTHub() {
             {rsuStats.packets.toLocaleString()}
           </div>
           <div style={{ color: '#00ff88', fontSize: 11, marginTop: 4 }}>
-            ETSI DENM &amp; CAM standard
+            ETSI DENM &amp; CAM format
           </div>
         </div>
       </div>
 
       {/* Main Tab Content */}
       {activeTab === 'telemetry' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(400px, 1.8fr) minmax(320px, 1fr)', gap: 18 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'stretch' }}>
           {/* Oscilloscope Panel */}
           <div
             style={{
+              flex: '1.7 1 460px',
+              minWidth: 0,
               background: '#040d1a',
               border: '1px solid #113353',
               borderRadius: 12,
@@ -350,34 +513,33 @@ export default function IoTHub() {
               gap: 14,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <h3 style={{ margin: 0, color: '#eaf4ff', fontSize: 16 }}>
                   Live 6-DOF IMU Vibration &amp; Accelerometer Waveform
                 </h3>
                 <span style={{ fontSize: 11, color: '#7c9bbd' }}>
-                  Sampling Rate: 100 Hz | Device: {selectedDevice?.name || 'OBU-ESP32-KOL-01'}
+                  Active Target: {selectedDevice?.id || 'OBU-ESP32-KOL-01'}
+                  {liveFeed ? ` · Live Feed: ${sourceLabel(liveFeed.source)} (${liveFeed.deviceId}, ${liveFeed.peakG.toFixed(2)}g)` : ' · Idle 1.0g baseline'}
                 </span>
               </div>
 
-              {/* Legend */}
-              <div style={{ display: 'flex', gap: 14, fontSize: 11 }}>
+              <div style={{ display: 'flex', gap: 12, fontSize: 11 }}>
                 <span style={{ color: '#00e5ff', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 8, height: 8, background: '#00e5ff', borderRadius: '50%' }}></span>
-                  Az (Vertical Impulse)
+                  Az
                 </span>
                 <span style={{ color: '#00ff88', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 8, height: 8, background: '#00ff88', borderRadius: '50%' }}></span>
-                  Ax (Lateral)
+                  Ax
                 </span>
                 <span style={{ color: '#ffd700', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 8, height: 8, background: '#ffd700', borderRadius: '50%' }}></span>
-                  Ay (Longitudinal)
+                  Ay
                 </span>
               </div>
             </div>
 
-            {/* Canvas */}
             <div style={{ position: 'relative', width: '100%', height: 260, borderRadius: 8, overflow: 'hidden' }}>
               <canvas
                 ref={canvasRef}
@@ -387,13 +549,14 @@ export default function IoTHub() {
               />
             </div>
 
-            {/* Hardware Trigger Action Buttons */}
+            {/* Synthetic Test Trigger Buttons */}
             <div>
               <div style={{ color: '#7c9bbd', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', marginBottom: 8 }}>
-                🧪 Interactive Hardware Sensor Packet Injector (Test Live Ingestion)
+                Interactive Sensor Packet Injector (Tests Live Ingestion Pipeline)
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
+                  disabled={busyTrigger}
                   onClick={() => handleTriggerBump(2.85, 'Deep Pothole')}
                   style={{
                     background: 'rgba(255, 71, 87, 0.2)',
@@ -403,13 +566,15 @@ export default function IoTHub() {
                     borderRadius: 8,
                     fontWeight: 700,
                     fontSize: 12,
-                    cursor: 'pointer',
+                    cursor: busyTrigger ? 'not-allowed' : 'pointer',
+                    opacity: busyTrigger ? 0.6 : 1,
                   }}
                 >
-                  💥 Simulate ESP32 Pothole Strike (2.85g)
+                  Simulate ESP32 Pothole Strike (2.85g)
                 </button>
 
                 <button
+                  disabled={busyTrigger}
                   onClick={() => handleTriggerBump(3.6, 'Severe Surface Cavity')}
                   style={{
                     background: 'rgba(255, 157, 77, 0.2)',
@@ -419,13 +584,15 @@ export default function IoTHub() {
                     borderRadius: 8,
                     fontWeight: 700,
                     fontSize: 12,
-                    cursor: 'pointer',
+                    cursor: busyTrigger ? 'not-allowed' : 'pointer',
+                    opacity: busyTrigger ? 0.6 : 1,
                   }}
                 >
-                  ⚡ High-G Severe Fracture (3.60g)
+                  High-G Severe Fracture (3.60g)
                 </button>
 
                 <button
+                  disabled={busyTrigger}
                   onClick={() => handleTriggerBump(2.1, 'Road Depression')}
                   style={{
                     background: 'rgba(0, 229, 255, 0.15)',
@@ -435,15 +602,17 @@ export default function IoTHub() {
                     borderRadius: 8,
                     fontWeight: 700,
                     fontSize: 12,
-                    cursor: 'pointer',
+                    cursor: busyTrigger ? 'not-allowed' : 'pointer',
+                    opacity: busyTrigger ? 0.6 : 1,
                   }}
                 >
-                  〰 Minor Road Depression (2.10g)
+                  Minor Road Depression (2.10g)
                 </button>
               </div>
 
               {triggerStatus && (
                 <div
+                  role={triggerStatus.type === 'error' ? 'alert' : 'status'}
                   style={{
                     marginTop: 10,
                     padding: '8px 12px',
@@ -460,9 +629,11 @@ export default function IoTHub() {
             </div>
           </div>
 
-          {/* Connected Device Fleet List */}
+          {/* Connected Device Fleet + Live Phone QR Linker */}
           <div
             style={{
+              flex: '1 1 330px',
+              minWidth: 0,
               background: '#07182d',
               border: '1px solid #13395d',
               borderRadius: 12,
@@ -474,10 +645,20 @@ export default function IoTHub() {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, color: '#eaf4ff', fontSize: 16 }}>IoT Hardware Fleet</h3>
-              <span style={{ fontSize: 11, color: '#00ff88', fontWeight: 700 }}>● ALL SYSTEMS LIVE</span>
+              <span style={{ fontSize: 11, color: '#00ff88', fontWeight: 700 }}>
+                {fleetCounts.online} ONLINE
+              </span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 290, overflowY: 'auto' }}>
+              {loadingDevices && (
+                <div style={{ fontSize: 12, color: '#7c9bbd', padding: 10 }}>Loading connected IoT devices…</div>
+              )}
+              {!loadingDevices && devices.length === 0 && (
+                <div style={{ fontSize: 12, color: '#ff7182', padding: 10 }}>
+                  No IoT devices returned from gateway (`/api/iot/devices`).
+                </div>
+              )}
               {devices.map((d) => (
                 <div
                   key={d.id}
@@ -486,16 +667,15 @@ export default function IoTHub() {
                     background: selectedDevice?.id === d.id ? '#0d2847' : '#051222',
                     border: `1px solid ${selectedDevice?.id === d.id ? '#00e5ff' : '#143152'}`,
                     borderRadius: 8,
-                    padding: '12px 14px',
+                    padding: '10px 12px',
                     cursor: 'pointer',
-                    transition: 'all 0.15s',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <div>
-                      <div style={{ fontWeight: 700, color: '#eaf4ff', fontSize: 13 }}>{d.name}</div>
-                      <div style={{ fontSize: 11, color: '#7c9bbd', fontFamily: 'monospace', marginTop: 2 }}>
-                        ID: {d.id} • FW: {d.firmware}
+                      <div style={{ fontWeight: 700, color: '#eaf4ff', fontSize: 12.5 }}>{d.name}</div>
+                      <div style={{ fontSize: 10.5, color: '#7c9bbd', fontFamily: 'monospace', marginTop: 2 }}>
+                        ID: {d.id} · FW: {d.firmware}
                       </div>
                     </div>
                     <span
@@ -507,54 +687,107 @@ export default function IoTHub() {
                         color: d.status === 'online' ? '#00ff88' : '#ff9d4d',
                         border: `1px solid ${d.status === 'online' ? '#00ff88' : '#ff9d4d'}`,
                         fontWeight: 700,
+                        flexShrink: 0,
                       }}
                     >
                       {d.status.toUpperCase()}
                     </span>
                   </div>
 
-                  <div style={{ marginTop: 8, fontSize: 11, color: '#8bb2d6', display: 'flex', gap: 12 }}>
-                    <span>🔋 Battery: {d.batteryPct}%</span>
-                    <span>📍 {d.location.locality}, {d.location.city}</span>
+                  <div style={{ marginTop: 6, fontSize: 11, color: '#8bb2d6', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                    {d.batteryPct !== null && d.batteryPct !== undefined && <span>Battery: {d.batteryPct}%</span>}
+                    <span>{d.location?.locality || 'Live'}, {d.location?.city || 'Kolkata'}</span>
                   </div>
                 </div>
               ))}
             </div>
 
-            {/* Connect Real Phone Banner */}
+            {/* Connect Real Smartphone (QR Code + Live Editable URL) */}
             <div
               style={{
                 marginTop: 'auto',
                 background: '#041021',
                 border: '1px dashed #1c456f',
-                borderRadius: 8,
+                borderRadius: 10,
                 padding: 12,
+                display: 'flex',
+                gap: 12,
+                alignItems: 'center',
+                flexWrap: 'wrap',
               }}
             >
-              <div style={{ fontWeight: 700, color: '#13ddf5', fontSize: 12, marginBottom: 4 }}>
-                📱 Connect Your Real Smartphone (No App Install)
+              {mobileUrl.trim() && qrDataUrl && (
+                <img
+                  src={qrDataUrl}
+                  alt="Scan to open RoadGuard Mobile Capture"
+                  style={{ width: 92, height: 92, borderRadius: 6, background: '#fff', flexShrink: 0 }}
+                />
+              )}
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div style={{ fontWeight: 700, color: '#13ddf5', fontSize: 12, marginBottom: 4 }}>
+                  Link Real Smartphone (Live Graph Peak)
+                </div>
+                <p style={{ margin: '0 0 8px 0', fontSize: 11, color: '#7c9bbd', lineHeight: 1.4 }}>
+                  Scan the QR code on your phone to stream real accelerometer peaks to this oscilloscope and log live reports.
+                </p>
+                <input
+                  aria-label="Mobile capture URL"
+                  value={mobileUrl}
+                  onChange={(e) => setMobileUrl(e.target.value)}
+                  placeholder="https://your-backend-url/mobile.html"
+                  style={{
+                    width: '100%',
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    border: '1px solid #1c456f',
+                    background: '#061528',
+                    color: '#cfe4ff',
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    marginBottom: 8,
+                  }}
+                />
+                {showHttpsWarning && (
+                  <div style={{ fontSize: 10.5, color: '#ffcf9d', marginBottom: 6 }}>
+                    Use an HTTPS URL (Railway deploy or ngrok) for phone motion &amp; GPS permissions.
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <a
+                    href={mobileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      display: 'inline-block',
+                      background: '#13ddf5',
+                      color: '#030b18',
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      fontSize: 11,
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Open Capture Page
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyMobileUrl}
+                    style={{
+                      background: 'transparent',
+                      color: '#cfe4ff',
+                      border: '1px solid #2e5c8c',
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {copiedUrl ? 'Copied' : 'Copy URL'}
+                  </button>
+                </div>
               </div>
-              <p style={{ margin: '0 0 8px 0', fontSize: 11, color: '#7c9bbd', lineHeight: 1.4 }}>
-                Open RoadGuard's Web Sensor Capture on any phone with an active browser to use your
-                device's real accelerometer and GPS:
-              </p>
-              <a
-                href="/mobile.html"
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  display: 'inline-block',
-                  background: '#13ddf5',
-                  color: '#030b18',
-                  padding: '6px 12px',
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: 800,
-                  textDecoration: 'none',
-                }}
-              >
-                Open Mobile Capture Page ➔
-              </a>
             </div>
           </div>
         </div>
@@ -562,10 +795,10 @@ export default function IoTHub() {
 
       {/* Tab: V2X Packet Inspector */}
       {activeTab === 'v2x' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
           <div style={{ background: '#07182d', border: '1px solid #13395d', borderRadius: 12, padding: 18 }}>
             <h3 style={{ margin: '0 0 10px 0', color: '#eaf4ff', fontSize: 16 }}>
-              🛰 ETSI EN 302 637-3 DENM (Decentralized Hazard Advisory)
+              ETSI EN 302 637-3 DENM (Decentralized Hazard Advisory)
             </h3>
             <pre
               style={{
@@ -620,7 +853,7 @@ export default function IoTHub() {
 
           <div style={{ background: '#07182d', border: '1px solid #13395d', borderRadius: 12, padding: 18 }}>
             <h3 style={{ margin: '0 0 10px 0', color: '#eaf4ff', fontSize: 16 }}>
-              🚗 ETSI EN 302 637-2 CAM (Cooperative Awareness Message)
+              ETSI EN 302 637-2 CAM (Cooperative Awareness Message)
             </h3>
             <pre
               style={{
@@ -655,7 +888,7 @@ export default function IoTHub() {
       "heading": 182.4,
       "speed": { "speedValue": 4850 }, // 48.5 km/h
       "longitudinalAcceleration": { "value": -12 },
-      "verticalAcceleration": { "value": 285 }, // 2.85g Pothole Jolt!
+      "verticalAcceleration": { "value": 285 }, // 2.85g Pothole Jolt
       "curvature": { "value": 0 }
     }
   }
@@ -677,7 +910,7 @@ export default function IoTHub() {
           }}
         >
           <h3 style={{ margin: '0 0 12px 0', fontSize: 16 }}>
-            🔧 Production Hardware Wiring &amp; Microcontroller Pinout (ESP32-S3 + MPU-6050 + NEO-M8N)
+            Production Hardware Wiring &amp; Microcontroller Pinout (ESP32-S3 + MPU-6050 + NEO-M8N)
           </h3>
           <p style={{ color: '#7c9bbd', fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
             The physical RoadGuard On-Board Unit (OBU) uses an ESP32-S3 microcontroller coupled with an
@@ -687,46 +920,51 @@ export default function IoTHub() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
               gap: 16,
             }}
           >
             <div style={{ background: '#040d1a', border: '1px solid #112d4a', borderRadius: 8, padding: 14 }}>
               <div style={{ fontWeight: 700, color: '#00e5ff', marginBottom: 8 }}>
-                MPU-6050 (6-DOF IMU) ➔ ESP32 Pinout
+                MPU-6050 (6-DOF IMU) to ESP32 Pinout
               </div>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#9bb8d7', lineHeight: 1.8 }}>
-                <li><code>VCC</code> ➔ 3.3V Pin</li>
-                <li><code>GND</code> ➔ Common Ground</li>
-                <li><code>SCL</code> ➔ GPIO 22 (I2C Clock)</li>
-                <li><code>SDA</code> ➔ GPIO 21 (I2C Data)</li>
-                <li><code>INT</code> ➔ GPIO 19 (Hardware Motion Interrupt)</li>
+                <li><code>VCC</code> → 3.3V Pin</li>
+                <li><code>GND</code> → Common Ground</li>
+                <li><code>SCL</code> → GPIO 22 (I2C Clock)</li>
+                <li><code>SDA</code> → GPIO 21 (I2C Data)</li>
+                <li><code>INT</code> → GPIO 19 (Hardware Motion Interrupt)</li>
               </ul>
             </div>
 
             <div style={{ background: '#040d1a', border: '1px solid #112d4a', borderRadius: 8, padding: 14 }}>
               <div style={{ fontWeight: 700, color: '#00ff88', marginBottom: 8 }}>
-                NEO-M8N GNSS (GPS) ➔ ESP32 Pinout
+                NEO-M8N GNSS (GPS) to ESP32 Pinout
               </div>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#9bb8d7', lineHeight: 1.8 }}>
-                <li><code>VCC</code> ➔ 5.0V / 3.3V Pin</li>
-                <li><code>GND</code> ➔ Common Ground</li>
-                <li><code>TX</code> ➔ GPIO 16 (Hardware Serial RX2)</li>
-                <li><code>RX</code> ➔ GPIO 17 (Hardware Serial TX2)</li>
-                <li><code>PPS</code> ➔ GPIO 18 (Timepulse 1-Hz Sync)</li>
+                <li><code>VCC</code> → 5.0V / 3.3V Pin</li>
+                <li><code>GND</code> → Common Ground</li>
+                <li><code>TX</code> → GPIO 16 (Hardware Serial RX2)</li>
+                <li><code>RX</code> → GPIO 17 (Hardware Serial TX2)</li>
+                <li><code>PPS</code> → GPIO 18 (Timepulse 1-Hz Sync)</li>
               </ul>
             </div>
 
             <div style={{ background: '#040d1a', border: '1px solid #112d4a', borderRadius: 8, padding: 14 }}>
               <div style={{ fontWeight: 700, color: '#ffd700', marginBottom: 8 }}>
-                HTTP / MQTT Telemetry Ingest Endpoint
+                HTTP Telemetry &amp; Stream Endpoints
               </div>
               <p style={{ margin: '0 0 6px 0', fontSize: 12, color: '#9bb8d7' }}>
-                Post raw sensor payloads directly to RoadGuard Gateway:
+                Post raw sensor waveforms or SAE J2735 OBU packets directly to RoadGuard:
               </p>
-              <code style={{ fontSize: 11, color: '#00e5ff', background: '#020710', padding: '4px 6px', borderRadius: 4 }}>
-                POST /api/iot/ingest
-              </code>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <code style={{ fontSize: 11, color: '#00e5ff', background: '#020710', padding: '4px 6px', borderRadius: 4 }}>
+                  POST /api/iot/ingest
+                </code>
+                <code style={{ fontSize: 11, color: '#00ff88', background: '#020710', padding: '4px 6px', borderRadius: 4 }}>
+                  POST /api/telemetry/obu
+                </code>
+              </div>
             </div>
           </div>
         </div>

@@ -29,6 +29,7 @@ import activityRouter from './routes/activity.js';
 import settingsRouter from './routes/settings.js';
 import statsRouter from './routes/stats.js';
 import topologyRouter from './routes/topology.js';
+import iotRouter from './routes/iot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4000;
@@ -119,6 +120,7 @@ async function main() {
   app.use('/api/settings', settingsRouter(io));
   app.use('/api/stats', statsRouter);
   app.use('/api/topology', topologyRouter);
+  app.use('/api/iot', iotRouter(io));
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 

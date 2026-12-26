@@ -409,4 +409,70 @@ describe('API Gateway Integration Tests', () => {
       assert.equal(bad.status, 400);
     });
   });
+
+  describe('IoT Hardware Hub & Live Smartphone Waveform Wiring (/api/iot)', () => {
+    it('lists baseline IoT devices, triggers simulated bumps, and registers live streaming phones', async () => {
+      const mockIo = app.locals.mockIo;
+      mockIo.emitted.length = 0;
+
+      const listRes = await request(app).get('/api/iot/devices');
+      assert.equal(listRes.status, 200);
+      assert.ok(listRes.body.devices.length >= 4);
+      assert.ok(listRes.body.devices.some((d) => d.id === 'OBU-ESP32-KOL-01'));
+      assert.ok(listRes.body.devices.some((d) => d.id === 'MOB-WEB-4F2A'));
+
+      const badBump = await request(app)
+        .post('/api/iot/simulate-bump')
+        .send({ deviceId: 'OBU-ESP32-KOL-01', peakG: 99 });
+      assert.equal(badBump.status, 400);
+
+      const bumpRes = await request(app)
+        .post('/api/iot/simulate-bump')
+        .send({ deviceId: 'OBU-ESP32-KOL-01', peakG: 2.85, defectType: 'Deep Pothole' });
+      assert.equal(bumpRes.status, 200);
+      assert.equal(bumpRes.body.ok, true);
+      assert.ok(bumpRes.body.report?.id);
+      assert.ok(mockIo.emitted.some((e) => e.event === 'iot:bump' && e.data.source === 'simulator' && e.data.peakG === 2.85));
+
+      mockIo.emitted.length = 0;
+      const streamRes = await request(app)
+        .post('/api/iot/ingest')
+        .send({
+          deviceId: 'MOB-LIVE-TEST1',
+          source: 'mobile',
+          streamOnly: true,
+          magnitude: 3.1,
+          accel: { x: 0.4, y: -0.2, z: 3.0 },
+        });
+      assert.equal(streamRes.status, 200);
+      assert.equal(streamRes.body.reportId, null);
+      assert.equal(streamRes.body.isImpactDetected, false);
+      assert.ok(mockIo.emitted.some((e) => e.event === 'iot:telemetry' && e.data.deviceId === 'MOB-LIVE-TEST1' && e.data.source === 'mobile'));
+
+      const badIngest = await request(app)
+        .post('/api/iot/ingest')
+        .send({ deviceId: 'MOB-LIVE-TEST1', accel: { x: 0, y: 0, z: 999 } });
+      assert.equal(badIngest.status, 400);
+
+      const refreshedList = await request(app).get('/api/iot/devices');
+      const livePhone = refreshedList.body.devices.find((d) => d.id === 'MOB-LIVE-TEST1');
+      assert.ok(livePhone, 'Connected smartphone should appear dynamically in IoT device fleet');
+      assert.equal(livePhone.status, 'online');
+
+      // Mobile detection endpoint also broadcasts iot:telemetry + iot:bump for the oscilloscope
+      mockIo.emitted.length = 0;
+      const mobileBump = await request(app)
+        .post('/api/reports/mobile-detection')
+        .send({
+          deviceId: 'MOB-LIVE-TEST1',
+          timestamp: new Date().toISOString(),
+          location: { latitude: 22.529, longitude: 88.367, accuracy: 6 },
+          detection: { class: 'pothole', confidence: 0.9, severityScore: 'CRITICAL' },
+          telemetry: { accelZPeak: 2.95, imuImpactConfirmed: true },
+        });
+      assert.ok([200, 201].includes(mobileBump.status));
+      assert.ok(mockIo.emitted.some((e) => e.event === 'iot:bump' && e.data.source === 'mobile' && e.data.peakG === 2.95));
+      assert.ok(mockIo.emitted.some((e) => e.event === 'iot:telemetry' && e.data.source === 'mobile'));
+    });
+  });
 });

@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: BACKEND, changeOrigin: true },
       '/uploads': { target: BACKEND, changeOrigin: true },
+      '/mobile.html': { target: BACKEND, changeOrigin: true },
       '/socket.io': { target: BACKEND, ws: true, changeOrigin: true },
     },
   },

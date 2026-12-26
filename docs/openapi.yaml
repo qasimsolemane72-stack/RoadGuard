@@ -387,6 +387,68 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/iot/devices:
+    get:
+      tags: [Telemetry]
+      summary: List registered baseline and dynamically connected IoT / mobile devices
+      responses:
+        '200': { description: Connected IoT hardware fleet }
+  /api/iot/telemetry/live:
+    get:
+      tags: [Telemetry]
+      summary: Fetch live multi-sensor telemetry snapshot and RSU latency metrics
+      responses:
+        '200': { description: Live telemetry snapshot }
+  /api/iot/ingest:
+    post:
+      tags: [Telemetry]
+      summary: Ingest live accelerometer waveform stream or raw ESP32/mobile sensor packet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId]
+              properties:
+                deviceId: { type: string, maxLength: 64 }
+                source: { type: string, enum: [iot, mobile, obu] }
+                streamOnly: { type: boolean, description: 'When true, updates oscilloscope only without creating reports.' }
+                magnitude: { type: number }
+                accel:
+                  type: object
+                  properties:
+                    x: { type: number }
+                    y: { type: number }
+                    z: { type: number }
+                gps:
+                  type: object
+                  properties:
+                    lat: { type: number }
+                    lng: { type: number }
+                    accuracy: { type: number }
+                    speed: { type: number }
+      responses:
+        '200': { description: Telemetry ingested and broadcast via Socket.IO }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/iot/simulate-bump:
+    post:
+      tags: [Telemetry]
+      summary: Trigger a synthetic hardware shockwave through the live IoT & dedupe pipeline
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deviceId: { type: string }
+                peakG: { type: number, minimum: 0.5, maximum: 15, example: 2.85 }
+                defectType: { type: string, example: Deep Pothole }
+      responses:
+        '200': { description: Shockwave broadcast and report created/merged }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/topology:
     get:
       tags: [Topology]

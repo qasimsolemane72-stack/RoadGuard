@@ -6,6 +6,8 @@ import Dashboard from '../pages/Dashboard';
 import Reports from '../pages/Reports';
 import ReportModal from '../components/ReportModal';
 import DigitalTwin from '../pages/DigitalTwin';
+import IoTHub from '../pages/IoTHub';
+import { api } from '../api/client';
 
 vi.mock('../components/HologramRoadTwin', () => ({
   default: ({ corridorKey, mode, mapStyle, cameraPreset }) => (
@@ -246,6 +248,61 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
       expect(screen.getByText(/v3 · ×15/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: /^Claim$/i }));
       expect(claimMock).toHaveBeenCalledWith('REP-500', 'F-01');
+    });
+  });
+
+  describe('IoTHub.jsx Smoke Test', () => {
+    it('loads named IoT devices, triggers simulated shockwave, and renders mobile capture URL input', async () => {
+      const devicesSpy = vi.spyOn(api, 'getIoTDevices').mockResolvedValue({
+        devices: [
+          {
+            id: 'OBU-ESP32-KOL-01',
+            name: 'Municipal Fleet Van #4 (ESP32-S3 + MPU6050 + NEO-M8N)',
+            type: 'OBU',
+            status: 'online',
+            firmware: 'v2.4.1-edge',
+            batteryPct: 98,
+            location: { locality: 'Ballygunge', city: 'Kolkata' },
+          },
+          {
+            id: 'MOB-WEB-4F2A',
+            name: 'Citizen Phone Ingestion (Web Sensor API)',
+            type: 'MOBILE',
+            status: 'standby',
+            firmware: 'PWA-v1.4',
+            batteryPct: 84,
+            location: { locality: 'Shibpur', city: 'Howrah' },
+          },
+        ],
+      });
+      const bumpSpy = vi.spyOn(api, 'simulateIoTBump').mockResolvedValue({
+        ok: true,
+        message: 'Hardware shockwave (> 2.85g) registered by OBU-ESP32-KOL-01',
+        report: { id: 'RG-9999' },
+        merged: false,
+      });
+
+      const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+      try {
+        renderWithStore(<IoTHub />);
+        expect(await screen.findByText(/Municipal Fleet Van #4/i)).toBeInTheDocument();
+        expect(screen.getByText(/Citizen Phone Ingestion/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/Mobile capture URL/i)).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: /Simulate ESP32 Pothole Strike \(2\.85g\)/i }));
+        await waitFor(() => {
+          expect(bumpSpy).toHaveBeenCalledWith({
+            deviceId: 'OBU-ESP32-KOL-01',
+            peakG: 2.85,
+            defectType: 'Deep Pothole',
+          });
+        });
+        expect(await screen.findByText(/\[SIMULATED\].*RG-9999/i)).toBeInTheDocument();
+      } finally {
+        canvasSpy.mockRestore();
+        devicesSpy.mockRestore();
+        bumpSpy.mockRestore();
+      }
     });
   });
 });

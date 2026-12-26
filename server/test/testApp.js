@@ -12,6 +12,7 @@ import reportsRouter from '../routes/reports.js';
 import telemetryRouter from '../routes/telemetry.js';
 import workflowRouter from '../routes/workflow.js';
 import topologyRouter from '../routes/topology.js';
+import iotRouter from '../routes/iot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -50,6 +51,7 @@ export function createTestApp() {
   app.use('/api/telemetry', telemetryRouter(mockIo));
   app.use('/api/workflow', workflowRouter(mockIo));
   app.use('/api/topology', topologyRouter);
+  app.use('/api/iot', iotRouter(mockIo));
 
   app.use((err, req, res, _next) => {
     const status = err.status || 400;

@@ -9,6 +9,7 @@ import {
   releaseIdempotencyLock,
 } from '../lib/idempotency.js';
 import { obuTelemetryEventsTotal, optimisticLockConflictsTotal } from '../lib/metrics.js';
+import { recordIoTDeviceActivity } from './iot.js';
 
 /**
  * Hardware OBU Telemetry Ingestion (ESP32-S3 + MPU6050 IMU + NEO-6M/M8N GNSS).
@@ -84,8 +85,23 @@ export default function telemetryRouter(io) {
 
       const shouldPromote = classification === 'pothole' && packet.zAxisPeakG >= HIGH_SEVERITY_G;
 
-      // Always broadcast live OBU telemetry packet so the 3D Holo-Twin pulses immediately
+      // Always broadcast live OBU telemetry packet so both the 3D Holo-Twin and IoT oscilloscope react immediately
       io.emit('obu:telemetry', { ...packet, promoted: shouldPromote });
+      recordIoTDeviceActivity({
+        deviceId: packet.vehicleId,
+        source: 'obu',
+        accel: { x: 0.05, y: 0.02, z: Number(packet.zAxisPeakG.toFixed(2)) },
+        gps: { lat: packet.lat, lng: packet.lng },
+      });
+      io.emit('iot:telemetry', {
+        deviceId: packet.vehicleId,
+        source: 'obu',
+        accel: { x: 0.05, y: 0.02, z: Number(packet.zAxisPeakG.toFixed(2)) },
+        peakG: packet.zAxisPeakG,
+        gps: { lat: packet.lat, lng: packet.lng },
+        isBump: shouldPromote,
+        timestamp: Date.now(),
+      });
 
       if (!shouldPromote) {
         obuTelemetryEventsTotal.inc({ classification, promoted: 'false' });
@@ -118,6 +134,15 @@ export default function telemetryRouter(io) {
         if (result.activityEntry) io.emit('activity:created', result.activityEntry);
         if (result.notification) io.emit('notification:created', result.notification);
       }
+      io.emit('iot:bump', {
+        deviceId: packet.vehicleId,
+        deviceName: `OBU (${packet.vehicleId})`,
+        source: 'obu',
+        peakG: packet.zAxisPeakG,
+        location: { lat: packet.lat, lng: packet.lng },
+        report: result.report,
+        timestamp: Date.now(),
+      });
 
       obuTelemetryEventsTotal.inc({ classification, promoted: 'true' });
 

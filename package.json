@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "leaflet": "^1.9.4",
+    "qrcode": "^1.5.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "socket.io-client": "^4.7.5",
