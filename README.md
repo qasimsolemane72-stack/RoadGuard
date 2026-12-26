@@ -104,6 +104,7 @@ cp server/.env.example server/.env
 npm run dev:full
 ```
 - Dashboard: **http://localhost:5173** (click **⚡ 1-Click Demo Access (Judge / Recruiter)**, or sign in with `admin` / `roadguard123`).
+- Mobile Sensor Capture (phone accelerometer + GPS): **http://localhost:5173/mobile.html** (use an HTTPS tunnel such as `cloudflared tunnel --url http://127.0.0.1:5001` or `ngrok http 5001` for a physical phone; see [server/MOBILE_INGESTION.md](server/MOBILE_INGESTION.md)).
 - Swagger UI (OpenAPI 3.1): **http://localhost:5001/api/docs**
 - Prometheus Metrics: **http://localhost:5001/metrics**
 - Simulate ESP32 / SAE J2735 OBU Packets: `npm run obu:simulator`
@@ -176,6 +177,7 @@ npm run demo:chaos                      # 5-step regional outage -> X-Failover -
 
 ## 7. Hardware OBU, 3D Holographic Digital Twin & ITS Research
 
+- **IoT Hardware Hub & Live Smartphone Waveform (`src/pages/IoTHub.jsx`, `server/routes/iot.js`, `server/public/mobile.html`):** Real-time 6-DOF oscilloscope driven by **all 3 sources** over Socket.IO (`iot:telemetry` / `iot:bump`): (1) **real smartphone** `DeviceMotionEvent` streaming (`~2.8 Hz`, `streamOnly: true` to avoid ticket spam) via an offline-generated **QR code linker**, (2) **ESP32-S3 / SAE J2735 OBU** packets, and (3) **3 interactive synthetic trigger buttons** (`2.85g`, `3.60g`, `2.10g`). See [MOBILE_INGESTION.md](server/MOBILE_INGESTION.md).
 - **ESP32-S3 / SAE J2735 OBU Telemetry (`POST /api/telemetry/obu`, `scripts/simulate_obu.js`):** Ingests `{ vehicleId, lat, lng, zAxisPeakG, classification: "pothole" | "speed_breaker", timestamp, signature }` packets with optional HMAC-SHA256 verification (`OBU_SIGNING_SECRET`). High-severity pothole packets (`>= 1.5g`) flow through Redis geohash deduplication and render live over Socket.IO (`obu:telemetry`) on the 3D Holo-Twin. See [IOT_HARDWARE_INTEGRATION_SPEC.md](docs/IOT_HARDWARE_INTEGRATION_SPEC.md).
 - **3D Web Mercator Holo-Twin (`src/components/HologramRoadTwin.jsx`, `src/pages/DigitalTwin.jsx`):** 5×5 Web Mercator tile projection (**Esri World Dark Gray Canvas**, **Esri World Imagery**, **Esri World Street Map**, plus optional official Google Map Tiles API via `VITE_GOOGLE_MAPS_API_KEY`), corner attribution, OSRM real-road ribbons across 4 Kolkata corridors, extruded OSM building wireframes, RSU-1 radio rings, live OBU beacons, and interactive `OrbitControls` camera presets.
 - **CV Defect Pipeline (`ai/app.py`):** FastAPI ONNX microservice trained on RDD2022 (`D00`, `D10`, `D20`, `D40`).

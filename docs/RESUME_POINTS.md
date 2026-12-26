@@ -8,13 +8,13 @@ This reference provides verifiable resume bullet points aligned directly with th
 *Target Roles: Full-Stack Engineer, Backend Systems, Cloud/Distributed Infrastructure*
 
 - **Distributed Systems & Geo-Sharding**:
-  > *Architected a 3-tier hierarchical municipal incident platform geo-sharding ingestion across locality, city, and state shards in Firestore; reduced query contention and achieved sub-4ms (p50: 3.51ms, p95: 4.74ms) write latencies with 12.4ms zero-loss failover.*
+  > *Architected a 3-tier hierarchical municipal incident platform geo-sharding ingestion across locality, city, and state shards in Firestore; added Redis O(1) generation-versioned locality caching (`2,494.1 RPS`, p50 `37.37 ms` HIT vs `1,879.7 RPS`, p50 `54.28 ms` MISS — 31.2% lower p50, 0.00% errors) and verified 5/5 zero-loss regional failover & replay checks (`npm run demo:chaos`).*
 
-- **Full-Stack & Real-Time Synchronization**:
-  > *Engineered an end-to-end municipal road-monitoring dashboard using React 19, Leaflet, and Node.js Express; integrated bidirectional Socket.IO WebSockets for sub-100ms multi-tab telemetry synchronization across mobile dashcam units, repair fleets, and dispatch.*
+- **Full-Stack, Live IoT & Real-Time Synchronization**:
+  > *Engineered a municipal road-monitoring dashboard using React 19, Three.js WebGL, Leaflet, and Node.js Express with bidirectional Socket.IO WebSockets; built an IoT Hardware Hub with a live 6-DOF oscilloscope driven by real smartphone `DeviceMotionEvent` streams (`/mobile.html` via offline QR linker), ESP32/SAE J2735 OBU packets, and synthetic test triggers.*
 
 - **Production Hardening, Containerization & CI/CD**:
-  > *Production-hardened REST API with Express rate limiting, strict MIME/byte upload filtering, and schema validation; authored multi-stage Alpine Dockerfiles and Docker Compose profiles, backed by a GitHub Actions CI pipeline running 46 automated unit, Supertest integration, and React Testing Library smoke tests.*
+  > *Production-hardened REST API with Helmet CSP, Redis Lua sliding-window rate limiting, optimistic locking (`ETag` / `409 Conflict`), OpenAPI 3.1 (`/api/docs`), `pino` JSON tracing, Prometheus `/metrics`, multi-stage Alpine Dockerfiles, and GitHub Actions CI on Node.js 22/24 LTS running 67 automated unit, Supertest integration, and Vitest smoke tests.*
 
 ---
 
