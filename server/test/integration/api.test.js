@@ -421,6 +421,18 @@ describe('API Gateway Integration Tests', () => {
       assert.ok(listRes.body.devices.some((d) => d.id === 'OBU-ESP32-KOL-01'));
       assert.ok(listRes.body.devices.some((d) => d.id === 'MOB-WEB-4F2A'));
 
+      const prevPublicUrl = process.env.PUBLIC_BACKEND_URL;
+      process.env.PUBLIC_BACKEND_URL = 'https://demo.example.com/';
+      try {
+        const infoRes = await request(app).get('/api/iot/mobile-info');
+        assert.equal(infoRes.status, 200);
+        assert.equal(infoRes.body.publicMobileUrl, 'https://demo.example.com/mobile.html');
+        assert.equal(infoRes.body.isPublicConfigured, true);
+      } finally {
+        if (prevPublicUrl === undefined) delete process.env.PUBLIC_BACKEND_URL;
+        else process.env.PUBLIC_BACKEND_URL = prevPublicUrl;
+      }
+
       const badBump = await request(app)
         .post('/api/iot/simulate-bump')
         .send({ deviceId: 'OBU-ESP32-KOL-01', peakG: 99 });

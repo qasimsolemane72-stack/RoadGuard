@@ -284,12 +284,26 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
         merged: false,
       });
 
+      const mobileInfoSpy = vi.spyOn(api, 'getIoTMobileInfo').mockResolvedValue({
+        publicMobileUrl: 'https://tunnel.example.com/mobile.html',
+        lanMobileUrl: 'http://192.168.1.5:5001/mobile.html',
+        isPublicConfigured: true,
+      });
       const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
       try {
+        localStorage.clear();
         renderWithStore(<IoTHub />);
         expect(await screen.findByText(/Municipal Fleet Van #4/i)).toBeInTheDocument();
         expect(screen.getByText(/Citizen Phone Ingestion/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/Mobile capture URL/i)).toBeInTheDocument();
+        const urlInput = screen.getByLabelText(/Mobile capture URL/i);
+        await waitFor(() => {
+          expect(urlInput).toHaveValue('https://tunnel.example.com/mobile.html');
+        });
+        expect(localStorage.getItem('roadguard_mobile_capture_url')).toBe('https://tunnel.example.com/mobile.html');
+
+        // Switching to localhost/127.0.0.1 blocks rendering a broken QR code
+        fireEvent.change(urlInput, { target: { value: 'http://127.0.0.1:5001/mobile.html' } });
+        expect(await screen.findByText(/NOT SCANNABLE/i)).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: /Simulate ESP32 Pothole Strike \(2\.85g\)/i }));
         await waitFor(() => {
@@ -301,7 +315,9 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
         });
         expect(await screen.findByText(/\[SIMULATED\].*RG-9999/i)).toBeInTheDocument();
       } finally {
+        localStorage.clear();
         canvasSpy.mockRestore();
+        mobileInfoSpy.mockRestore();
         devicesSpy.mockRestore();
         bumpSpy.mockRestore();
       }

@@ -387,6 +387,12 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/iot/mobile-info:
+    get:
+      tags: [Telemetry]
+      summary: Return reachable smartphone capture URLs (PUBLIC_BACKEND_URL HTTPS or local LAN IPv4)
+      responses:
+        '200': { description: Public and LAN mobile capture URLs }
   /api/iot/devices:
     get:
       tags: [Telemetry]

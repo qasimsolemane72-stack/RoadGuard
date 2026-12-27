@@ -3,11 +3,30 @@ import QRCode from 'qrcode';
 import { api } from '../api/client';
 import { socket } from '../api/socket';
 
+const MOBILE_URL_STORAGE_KEY = 'roadguard_mobile_capture_url';
+
+function isLocalHostname(hostname) {
+  return ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname);
+}
+
 function defaultMobileUrl() {
+  if (typeof localStorage !== 'undefined') {
+    const saved = (localStorage.getItem(MOBILE_URL_STORAGE_KEY) || '').trim();
+    if (saved) return saved;
+  }
   const backendOrigin = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
   if (backendOrigin) return `${backendOrigin}/mobile.html`;
   if (typeof window !== 'undefined') return `${window.location.origin}/mobile.html`;
   return '/mobile.html';
+}
+
+function isUrlUnreachableFromPhone(url) {
+  try {
+    const parsed = new URL(url);
+    return isLocalHostname(parsed.hostname);
+  } catch {
+    return true;
+  }
 }
 
 function sourceLabel(source) {
@@ -20,8 +39,8 @@ function sourceLabel(source) {
 function mobileUrlWarning(url) {
   try {
     const parsed = new URL(url);
-    if (['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname)) {
-      return `Phones cannot reach "${parsed.hostname}" — paste an HTTPS tunnel URL (e.g. cloudflared / ngrok) or your deployed Railway URL.`;
+    if (isLocalHostname(parsed.hostname)) {
+      return `Phones cannot reach "${parsed.hostname}" — QR disabled until you enter an HTTPS tunnel URL (e.g. cloudflared / ngrok) or Railway URL.`;
     }
     if (parsed.protocol === 'http:') {
       return 'HTTP on a phone blocks accelerometer & GPS. Use an HTTPS tunnel (cloudflared / ngrok) or Railway HTTPS URL.';
@@ -44,8 +63,18 @@ export default function IoTHub() {
   const [liveFeed, setLiveFeed] = useState(null);
   const [rsuStats, setRsuStats] = useState({ latency: 3.2, packets: 18450 });
   const [mobileUrl, setMobileUrl] = useState(defaultMobileUrl);
+  const [mobileInfo, setMobileInfo] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const updateMobileUrl = useCallback((nextUrl) => {
+    setMobileUrl(nextUrl);
+    if (typeof localStorage !== 'undefined') {
+      const trimmed = nextUrl.trim();
+      if (trimmed) localStorage.setItem(MOBILE_URL_STORAGE_KEY, trimmed);
+      else localStorage.removeItem(MOBILE_URL_STORAGE_KEY);
+    }
+  }, []);
 
   // Canvas Oscilloscope Refs
   const canvasRef = useRef(null);
@@ -97,11 +126,38 @@ export default function IoTHub() {
     };
   }, []);
 
-  // Generate local offline QR code whenever mobileUrl changes
+  // Fetch backend-provided reachable mobile URL (PUBLIC_BACKEND_URL HTTPS tunnel / Railway, or LAN IP)
+  useEffect(() => {
+    let active = true;
+    api.getIoTMobileInfo?.()
+      ?.then((info) => {
+        if (!active || !info) return;
+        setMobileInfo(info);
+        if (info.publicMobileUrl) {
+          setMobileUrl((curr) => {
+            if (!isUrlUnreachableFromPhone(curr)) return curr;
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(MOBILE_URL_STORAGE_KEY, info.publicMobileUrl);
+            }
+            return info.publicMobileUrl;
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Generate local offline QR code only when mobileUrl is actually reachable from a phone
   useEffect(() => {
     let active = true;
     const trimmed = mobileUrl.trim();
-    if (!trimmed) return () => { active = false; };
+    if (!trimmed || isUrlUnreachableFromPhone(trimmed)) {
+      return () => {
+        active = false;
+      };
+    }
     QRCode.toDataURL(trimmed, {
       width: 148,
       margin: 1,
@@ -376,6 +432,7 @@ export default function IoTHub() {
   };
 
   const urlWarning = mobileUrlWarning(mobileUrl);
+  const qrBlocked = isUrlUnreachableFromPhone(mobileUrl.trim());
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -722,12 +779,36 @@ export default function IoTHub() {
                 flexWrap: 'wrap',
               }}
             >
-              {mobileUrl.trim() && qrDataUrl && (
+              {!qrBlocked && mobileUrl.trim() && qrDataUrl ? (
                 <img
                   src={qrDataUrl}
                   alt="Scan to open RoadGuard Mobile Capture"
-                  style={{ width: 92, height: 92, borderRadius: 6, background: '#fff', flexShrink: 0 }}
+                  style={{ width: 96, height: 96, borderRadius: 6, background: '#fff', flexShrink: 0 }}
                 />
+              ) : (
+                <div
+                  role="alert"
+                  style={{
+                    width: 96,
+                    height: 96,
+                    borderRadius: 6,
+                    background: 'rgba(255, 71, 87, 0.14)',
+                    border: '1px solid #ff4757',
+                    color: '#ff9aa4',
+                    fontSize: 9.5,
+                    fontWeight: 800,
+                    display: 'grid',
+                    placeItems: 'center',
+                    textAlign: 'center',
+                    padding: 6,
+                    flexShrink: 0,
+                    lineHeight: 1.3,
+                  }}
+                >
+                  NOT SCANNABLE
+                  <br />
+                  (LOCALHOST)
+                </div>
               )}
               <div style={{ flex: 1, minWidth: 180 }}>
                 <div style={{ fontWeight: 700, color: '#13ddf5', fontSize: 12, marginBottom: 4 }}>
@@ -739,13 +820,13 @@ export default function IoTHub() {
                 <input
                   aria-label="Mobile capture URL"
                   value={mobileUrl}
-                  onChange={(e) => setMobileUrl(e.target.value)}
-                  placeholder="https://your-backend-url/mobile.html"
+                  onChange={(e) => updateMobileUrl(e.target.value)}
+                  placeholder="https://your-tunnel-or-railway-url/mobile.html"
                   style={{
                     width: '100%',
                     padding: '6px 8px',
                     borderRadius: 6,
-                    border: '1px solid #1c456f',
+                    border: `1px solid ${qrBlocked ? '#ff4757' : '#1c456f'}`,
                     background: '#061528',
                     color: '#cfe4ff',
                     fontSize: 11,
@@ -792,6 +873,42 @@ export default function IoTHub() {
                   >
                     {copiedUrl ? 'Copied' : 'Copy URL'}
                   </button>
+                  {mobileInfo?.publicMobileUrl && mobileUrl !== mobileInfo.publicMobileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateMobileUrl(mobileInfo.publicMobileUrl)}
+                      style={{
+                        background: 'rgba(0, 255, 157, 0.14)',
+                        color: '#6ee7b7',
+                        border: '1px solid #10b981',
+                        padding: '6px 10px',
+                        borderRadius: 6,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Use Active Tunnel
+                    </button>
+                  )}
+                  {mobileInfo?.lanMobileUrl && mobileUrl !== mobileInfo.lanMobileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateMobileUrl(mobileInfo.lanMobileUrl)}
+                      style={{
+                        background: 'transparent',
+                        color: '#9fc0e0',
+                        border: '1px solid #2e5c8c',
+                        padding: '6px 10px',
+                        borderRadius: 6,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Use LAN IP
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { Router } from 'express';
 import { createOrMergeMobileDetection } from '../reportsRepo.js';
 import { iotStreamLimiter, mobileIngestLimiter } from '../middleware/validation.js';
@@ -184,8 +185,34 @@ export function listIoTDevices() {
   return [...IOT_DEVICES, ...dynamicDevices.values()];
 }
 
+function detectLanIp() {
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      const isV4 = net.family === 'IPv4' || net.family === 4;
+      if (isV4 && !net.internal) return net.address;
+    }
+  }
+  return null;
+}
+
 export default function iotRouter(io) {
   const router = Router();
+
+  // 0. Provide reachable phone capture URLs (PUBLIC_BACKEND_URL HTTPS or local LAN IPv4)
+  router.get('/mobile-info', (_req, res) => {
+    const port = Number(process.env.PORT || 4000);
+    const rawPublic = (process.env.PUBLIC_BACKEND_URL || '').trim().replace(/\/$/, '');
+    const publicMobileUrl = rawPublic ? `${rawPublic}/mobile.html` : null;
+    const lanIp = detectLanIp();
+    const lanMobileUrl = lanIp ? `http://${lanIp}:${port}/mobile.html` : null;
+    res.json({
+      publicMobileUrl,
+      lanMobileUrl,
+      port,
+      isPublicConfigured: Boolean(publicMobileUrl),
+    });
+  });
 
   // 1. List registered + dynamically connected IoT devices
   router.get('/devices', (_req, res) => {

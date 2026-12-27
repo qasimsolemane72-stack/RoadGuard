@@ -106,6 +106,7 @@ export const api = {
 
   // IoT Hardware & Telemetry
   getIoTDevices: () => request('/iot/devices'),
+  getIoTMobileInfo: () => request('/iot/mobile-info'),
   getIoTTelemetry: () => request('/iot/telemetry/live'),
   simulateIoTBump: (payload) => request('/iot/simulate-bump', { method: 'POST', body: payload }),
   ingestIoT: (payload) => request('/iot/ingest', { method: 'POST', body: payload }),
