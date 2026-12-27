@@ -9,6 +9,7 @@ import DigitalTwin from '../pages/DigitalTwin';
 import IoTHub from '../pages/IoTHub';
 import LiveEventBanner from '../components/LiveEventBanner';
 import { buildDynamicMobileCorridor } from '../utils/mobileTwin';
+import { snapRoadGraphAtPoint } from '../utils/roadGraph';
 import { api } from '../api/client';
 
 vi.mock('../components/HologramRoadTwin', () => ({
@@ -416,6 +417,61 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
 
       fireEvent.click(screen.getByLabelText(/Auto-follow phone/i));
       expect(setAutoFollowMock).toHaveBeenCalledWith(true);
+    });
+
+    it('snaps Live Phone Twin onto real OSM roads and routes detour around hazard via Dijkstra', () => {
+      // Synthetic 2-parallel-street city block with cross connectors (exact shared OSM intersection coords)
+      const p = (lat, lng) => ({ lat, lng });
+      const rawRoads = [
+        {
+          id: 1,
+          highway: 'primary',
+          name: 'Park Street',
+          points: [
+            p(22.5530, 88.3500),
+            p(22.5530, 88.3520),
+            p(22.5530, 88.3540),
+            p(22.5530, 88.3560),
+          ],
+        },
+        {
+          id: 2,
+          highway: 'secondary',
+          name: 'Camac Parallel',
+          points: [
+            p(22.5542, 88.3500),
+            p(22.5542, 88.3520),
+            p(22.5542, 88.3540),
+            p(22.5542, 88.3560),
+          ],
+        },
+        {
+          id: 3,
+          highway: 'residential',
+          name: 'West Connector',
+          points: [p(22.5530, 88.3500), p(22.5542, 88.3500)],
+        },
+        {
+          id: 4,
+          highway: 'residential',
+          name: 'East Connector',
+          points: [p(22.5530, 88.3560), p(22.5542, 88.3560)],
+        },
+      ];
+
+      const snapped = snapRoadGraphAtPoint({ lat: 22.55304, lng: 88.3531 }, rawRoads);
+      expect(snapped).not.toBeNull();
+      expect(snapped.roadName).toBe('Park Street');
+      expect(snapped.snappedDistMeters).toBeLessThan(10);
+      expect(snapped.mainRoad.every((pt) => pt.lat === 22.5530)).toBe(true);
+      expect(snapped.detourSource).toBe('osm-graph-dijkstra');
+      expect(snapped.detourRoad.some((pt) => pt.lat === 22.5542)).toBe(true);
+    });
+
+    it('returns null gracefully when Overpass contains no drivable roads', () => {
+      expect(snapRoadGraphAtPoint({ lat: 22.553, lng: 88.353 }, [
+        { id: 10, highway: 'footway', points: [{ lat: 22.553, lng: 88.353 }, { lat: 22.554, lng: 88.354 }] },
+      ])).toBeNull();
     });
   });
 });

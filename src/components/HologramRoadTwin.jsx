@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CORRIDORS } from '../data/corridors';
+import { snapRoadGraphAtPoint } from '../utils/roadGraph';
 
 function latLngToWorldPixel(lat, lng, zoom) {
   const scale = 256 * Math.pow(2, zoom);
@@ -379,7 +380,7 @@ async function fetchRealMapFeatures(bounds, signal) {
     if (el.type !== 'way' || !Array.isArray(el.geometry) || el.geometry.length < 2) continue;
     const pts = el.geometry.map((g) => ({ lat: g.lat, lng: g.lon }));
     if (el.tags?.highway) {
-      roads.push({ id: el.id, highway: el.tags.highway, points: pts });
+      roads.push({ id: el.id, highway: el.tags.highway, name: el.tags.name || null, points: pts });
     } else if (el.tags?.building && pts.length >= 3) {
       const levels = Number(el.tags['building:levels']) || ((el.id % 4) + 1);
       buildings.push({ id: el.id, levels, points: pts });
@@ -388,7 +389,7 @@ async function fetchRealMapFeatures(bounds, signal) {
   const result = { roads, buildings };
   try {
     sessionStorage.setItem(cacheKey, JSON.stringify({
-      roads: roads.slice(0, 140),
+      roads: roads.slice(0, 260),
       buildings: buildings.slice(0, 180),
     }));
   } catch {
@@ -537,6 +538,7 @@ export default function HologramRoadTwin({
       spawnTimer: 0,
       mainPath: null,
       detourPath: null,
+      defectRange: activeCorridor.defectRange || [0.42, 0.68],
       rsuWaves: [],
       hazardGroup: null,
       defectMat: null,
@@ -658,6 +660,119 @@ export default function HologramRoadTwin({
       });
     }
 
+    function buildCorridorOverlay({ mainRoad, detourRoad, defectRange, rsu, isTemp }, bounds) {
+      const range = defectRange || [0.42, 0.68];
+      sim.defectRange = range;
+
+      // 1. Primary Real Road Holographic Projection
+      const mainRes = addRealRoadProjection(mainRoad, bounds, {
+        width: 0.95,
+        yOffset: 0.05,
+        wallHeight: 0.34,
+        color: isTemp ? '#ff9f1c' : '#00f0ff',
+        opacity: 0.44,
+      });
+      if (mainRes) sim.mainPath = mainRes.polyline;
+
+      // 2. Alternate Detour Street Holographic Projection (only rendered when a real/configured path exists)
+      if (Array.isArray(detourRoad) && detourRoad.length >= 2) {
+        const detourRes = addRealRoadProjection(detourRoad, bounds, {
+          width: 0.72,
+          yOffset: 0.06,
+          wallHeight: 0.26,
+          color: '#38bdf8',
+          opacity: 0.34,
+        });
+        if (detourRes) {
+          sim.detourPath = detourRes.polyline;
+          sim.detourMat = detourRes.mat;
+        }
+      }
+
+      // 3. Defective Road Segment Overlay directly ON the road
+      if (sim.mainPath) {
+        const [dStart, dEnd] = range;
+        const defectPts = sim.mainPath.slice(dStart, dEnd, 24);
+        const defectRibbon = buildRoadRibbonGeometry(defectPts, 1.05, 0.08);
+        if (defectRibbon) {
+          sim.defectMat = new THREE.MeshBasicMaterial({
+            color: '#ff2e4c',
+            transparent: true,
+            opacity: 0.65,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          const defectWalls = buildHolographicWallsGeometry(defectPts, 1.05, 0.08, 0.58);
+          const defectWallMat = new THREE.MeshBasicMaterial({
+            color: '#ff3b5c',
+            transparent: true,
+            opacity: 0.35,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          sim.defectWallMat = defectWallMat;
+
+          const defectGroup = new THREE.Group();
+          defectGroup.add(new THREE.Mesh(defectRibbon, sim.defectMat));
+          if (defectWalls) defectGroup.add(new THREE.Mesh(defectWalls, defectWallMat));
+
+          const hazPos = sim.mainPath.getPointAt((dStart + dEnd) / 2);
+          const hazRingGeo = new THREE.RingGeometry(0.85, 1.12, 32);
+          hazRingGeo.rotateX(-Math.PI / 2);
+          const hazRing = new THREE.Mesh(
+            hazRingGeo,
+            new THREE.MeshBasicMaterial({ color: '#ff3b5c', transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+          );
+          hazRing.position.set(hazPos.x, 0.1, hazPos.z);
+          defectGroup.add(hazRing);
+
+          const hazDiamond = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.45, 0),
+            new THREE.MeshBasicMaterial({ color: '#ff3b5c', wireframe: true })
+          );
+          hazDiamond.position.set(hazPos.x, 1.15, hazPos.z);
+          defectGroup.add(hazDiamond);
+
+          dynamicGroup.add(defectGroup);
+          sim.hazardGroup = { group: defectGroup, ring: hazRing, diamond: hazDiamond };
+        }
+      }
+
+      // 4. V2I Roadside Unit (RSU) Antenna positioned along the real road edge
+      if (rsu) {
+        const rsuPos = latLngToScene(rsu.lat, rsu.lng, bounds);
+        const tower = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.2, 2.4, 8),
+          new THREE.MeshBasicMaterial({ color: '#00f0ff', wireframe: true })
+        );
+        tower.position.set(rsuPos.x, 1.2, rsuPos.z);
+        dynamicGroup.add(tower);
+
+        for (let w = 0; w < 3; w++) {
+          const waveGeo = new THREE.RingGeometry(0.6, 0.78, 40);
+          waveGeo.rotateX(-Math.PI / 2);
+          const wave = new THREE.Mesh(
+            waveGeo,
+            new THREE.MeshBasicMaterial({ color: '#00f0ff', transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+          );
+          wave.position.set(rsuPos.x, 2.1, rsuPos.z);
+          dynamicGroup.add(wave);
+          sim.rsuWaves.push({ mesh: wave, phase: w * 0.33 });
+        }
+      }
+
+      // Seed initial holographic vehicles directly on the road spline
+      if (sim.mainPath) {
+        for (let i = 0; i < 6; i++) {
+          const useDetour = Boolean(sim.detourPath) && i % 2 === 1 && modeRef.current === 'v2i_aware';
+          spawnVehicle(useDetour);
+          sim.vehicles[i].t = i * 0.15;
+        }
+      }
+    }
+
     async function initHologram() {
       setHudTelemetry((prev) => ({ ...prev, mapStatus: 'LOADING WEB MERCATOR TILES...' }));
       const { texture, bounds, providerLabel, attribution } = await buildBaseMapTexture(activeCorridor.center, activeCorridor.zoom, mapStyle);
@@ -669,99 +784,7 @@ export default function HologramRoadTwin({
       boundsRef.current = bounds;
       setHudTelemetry((prev) => ({ ...prev, attribution }));
 
-      // 1. Primary Real Road Holographic Projection (flush with Google Maps road!)
-      const mainRes = addRealRoadProjection(activeCorridor.mainRoad, bounds, {
-        width: 0.95,
-        yOffset: 0.05,
-        wallHeight: 0.34,
-        color: activeCorridor.isTemporary ? '#ff9f1c' : '#00f0ff',
-        opacity: 0.42,
-      });
-      sim.mainPath = mainRes.polyline;
-
-      // 2. Real Detour Alternate Street Holographic Projection
-      const detourRes = addRealRoadProjection(activeCorridor.detourRoad, bounds, {
-        width: 0.72,
-        yOffset: 0.06,
-        wallHeight: 0.26,
-        color: '#38bdf8',
-        opacity: 0.34,
-      });
-      sim.detourPath = detourRes.polyline;
-      sim.detourMat = detourRes.mat;
-
-      // 3. Real Defective Road Segment Overlay directly ON the real road
-      const [dStart, dEnd] = activeCorridor.defectRange || [0.42, 0.68];
-      const defectPts = sim.mainPath.slice(dStart, dEnd, 24);
-      const defectRibbon = buildRoadRibbonGeometry(defectPts, 1.05, 0.08);
-      if (defectRibbon) {
-        sim.defectMat = new THREE.MeshBasicMaterial({
-          color: '#ff2e4c',
-          transparent: true,
-          opacity: 0.65,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const defectWalls = buildHolographicWallsGeometry(defectPts, 1.05, 0.08, 0.58);
-        const defectWallMat = new THREE.MeshBasicMaterial({
-          color: '#ff3b5c',
-          transparent: true,
-          opacity: 0.35,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        sim.defectWallMat = defectWallMat;
-
-        const defectGroup = new THREE.Group();
-        defectGroup.add(new THREE.Mesh(defectRibbon, sim.defectMat));
-        if (defectWalls) defectGroup.add(new THREE.Mesh(defectWalls, defectWallMat));
-
-        // Ground-locked holographic hazard scan ring + beacon directly over the defective road point
-        const hazPos = sim.mainPath.getPointAt((dStart + dEnd) / 2);
-        const hazRingGeo = new THREE.RingGeometry(0.85, 1.12, 32);
-        hazRingGeo.rotateX(-Math.PI / 2);
-        const hazRing = new THREE.Mesh(
-          hazRingGeo,
-          new THREE.MeshBasicMaterial({ color: '#ff3b5c', transparent: true, opacity: 0.8, side: THREE.DoubleSide })
-        );
-        hazRing.position.set(hazPos.x, 0.1, hazPos.z);
-        defectGroup.add(hazRing);
-
-        const hazDiamond = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.45, 0),
-          new THREE.MeshBasicMaterial({ color: '#ff3b5c', wireframe: true })
-        );
-        hazDiamond.position.set(hazPos.x, 1.15, hazPos.z);
-        defectGroup.add(hazDiamond);
-
-        dynamicGroup.add(defectGroup);
-        sim.hazardGroup = { group: defectGroup, ring: hazRing, diamond: hazDiamond };
-      }
-
-      // 4. V2I Roadside Unit (RSU) Antenna positioned along the real road edge
-      const rsuPos = latLngToScene(activeCorridor.rsu.lat, activeCorridor.rsu.lng, bounds);
-      const tower = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.2, 2.4, 8),
-        new THREE.MeshBasicMaterial({ color: '#00f0ff', wireframe: true })
-      );
-      tower.position.set(rsuPos.x, 1.2, rsuPos.z);
-      dynamicGroup.add(tower);
-
-      for (let w = 0; w < 3; w++) {
-        const waveGeo = new THREE.RingGeometry(0.6, 0.78, 40);
-        waveGeo.rotateX(-Math.PI / 2);
-        const wave = new THREE.Mesh(
-          waveGeo,
-          new THREE.MeshBasicMaterial({ color: '#00f0ff', transparent: true, opacity: 0.65, side: THREE.DoubleSide })
-        );
-        wave.position.set(rsuPos.x, 2.1, rsuPos.z);
-        dynamicGroup.add(wave);
-        sim.rsuWaves.push({ mesh: wave, phase: w * 0.33 });
-      }
-
-      // 5. Real RoadGuard GPS Incident Reports located within this map view
+      // Plot existing RoadGuard GPS incident reports located inside this map view
       reportsRef.current.forEach((rep) => {
         const lat = Number(rep.lat ?? rep.latitude);
         const lng = Number(rep.lng ?? rep.longitude);
@@ -785,15 +808,85 @@ export default function HologramRoadTwin({
         dynamicGroup.add(head);
       });
 
-      // Seed initial holographic vehicles directly on the real road spline
-      for (let i = 0; i < 6; i++) {
-        spawnVehicle(i % 2 === 1 && modeRef.current === 'v2i_aware');
-        sim.vehicles[i].t = i * 0.15;
+      if (activeCorridor.isTemporary) {
+        // Temporary Live Phone Twin: snap directly to REAL OSM roads + Dijkstra detour before rendering corridor
+        setHudTelemetry((prev) => ({ ...prev, mapStatus: `${providerLabel} // SNAPPING TO REAL ROADS...` }));
+        try {
+          const { roads, buildings } = await fetchRealMapFeatures(bounds, abortController.signal);
+          if (disposed) return;
+
+          const snapped = snapRoadGraphAtPoint(activeCorridor.center, roads);
+          if (snapped && snapped.mainRoad.length >= 2) {
+            buildCorridorOverlay({
+              mainRoad: snapped.mainRoad,
+              detourRoad: snapped.detourRoad,
+              defectRange: snapped.defectRange,
+              rsu: snapped.rsu,
+              isTemp: true,
+            }, bounds);
+          } else {
+            buildCorridorOverlay({
+              mainRoad: activeCorridor.mainRoad,
+              detourRoad: activeCorridor.detourRoad,
+              defectRange: activeCorridor.defectRange,
+              rsu: activeCorridor.rsu,
+              isTemp: true,
+            }, bounds);
+          }
+
+          roads.slice(0, 160).forEach((road) => {
+            const isMajor = ['motorway', 'trunk', 'primary', 'secondary'].includes(road.highway);
+            addRealRoadProjection(road.points, bounds, {
+              width: isMajor ? 0.42 : 0.24,
+              yOffset: 0.025,
+              wallHeight: 0,
+              color: isMajor ? '#0ea5e9' : '#0369a1',
+              opacity: isMajor ? 0.26 : 0.16,
+            });
+          });
+
+          buildings.slice(0, 180).forEach((b) => {
+            addRealBuildingFootprint(b.points, bounds, b.levels);
+          });
+
+          const roadTag = snapped?.roadName ? ` · ${snapped.roadName}` : '';
+          const routeTag = snapped?.detourSource === 'osm-graph-dijkstra'
+            ? 'REAL ROAD + DETOUR'
+            : snapped
+              ? 'REAL ROAD LOCKED'
+              : 'FALLBACK CORRIDOR';
+
+          setHudTelemetry((prev) => ({
+            ...prev,
+            roadWays: roads.length,
+            buildings: buildings.length,
+            mapStatus: `${providerLabel} + ${roads.length} ROADS // ${routeTag}${roadTag}`,
+          }));
+        } catch {
+          if (!disposed) {
+            buildCorridorOverlay({
+              mainRoad: activeCorridor.mainRoad,
+              detourRoad: activeCorridor.detourRoad,
+              defectRange: activeCorridor.defectRange,
+              rsu: activeCorridor.rsu,
+              isTemp: true,
+            }, bounds);
+            setHudTelemetry((prev) => ({ ...prev, mapStatus: `${providerLabel} // FALLBACK (OVERPASS OFFLINE)` }));
+          }
+        }
+        return;
       }
 
+      // Curated real-road Kolkata corridor: render immediately, then enrich with surrounding OSM mesh
+      buildCorridorOverlay({
+        mainRoad: activeCorridor.mainRoad,
+        detourRoad: activeCorridor.detourRoad,
+        defectRange: activeCorridor.defectRange,
+        rsu: activeCorridor.rsu,
+        isTemp: false,
+      }, bounds);
       setHudTelemetry((prev) => ({ ...prev, mapStatus: `${providerLabel} // REAL ROAD LOCKED` }));
 
-      // 6. Fetch real surrounding street grid + real building footprints from Overpass mirror
       try {
         const { roads, buildings } = await fetchRealMapFeatures(bounds, abortController.signal);
         if (disposed) return;
@@ -874,18 +967,18 @@ export default function HologramRoadTwin({
       }
 
       // Move 3D vehicles strictly along real road centerlines
-      if (sim.mainPath && sim.detourPath) {
+      if (sim.mainPath) {
         sim.spawnTimer++;
         if (sim.spawnTimer > 65) {
           sim.spawnTimer = 0;
-          const willReroute = modeRef.current === 'v2i_aware' && hasHazardRef.current && Math.random() < 0.65;
+          const willReroute = Boolean(sim.detourPath) && modeRef.current === 'v2i_aware' && hasHazardRef.current && Math.random() < 0.65;
           spawnVehicle(willReroute);
         }
 
-        const [dStart, dEnd] = activeCorridor.defectRange || [0.42, 0.68];
+        const [dStart, dEnd] = sim.defectRange;
         for (let i = sim.vehicles.length - 1; i >= 0; i--) {
           const v = sim.vehicles[i];
-          const path = v.rerouted ? sim.detourPath : sim.mainPath;
+          const path = v.rerouted && sim.detourPath ? sim.detourPath : sim.mainPath;
 
           if (!v.rerouted && hasHazardRef.current && v.t > dStart - 0.08 && v.t < dEnd) {
             if (modeRef.current === 'baseline') {
