@@ -4,10 +4,15 @@ import HologramRoadTwin from '../components/HologramRoadTwin';
 import { CORRIDORS } from '../data/corridors';
 
 export default function DigitalTwin() {
-  const { state, showToast } = useStore();
+  const {
+    state,
+    showToast,
+    setSelectedCorridorKey,
+    setAutoFollowMobile,
+  } = useStore();
   const [mode, setMode] = useState('v2i_aware'); // 'baseline' | 'v2i_aware'
   const [hasHazard, setHasHazard] = useState(true);
-  const [corridorKey, setCorridorKey] = useState('em_bypass');
+  const [localCorridorKey, setLocalCorridorKey] = useState('em_bypass');
   const [mapStyle, setMapStyle] = useState('hologram'); // 'hologram' | 'hybrid' | 'roadmap'
   const [cameraPreset, setCameraPreset] = useState('isometric'); // 'isometric' | 'top' | 'street'
   const [autoRotate, setAutoRotate] = useState(false);
@@ -18,6 +23,12 @@ export default function DigitalTwin() {
     decelerationEvents: 0,
     throughput: 580,
   });
+
+  const liveMobileTwin = state.liveMobileTwin || null;
+  const corridorKey = state.selectedCorridorKey || localCorridorKey;
+  const setCorridorKey = setSelectedCorridorKey || setLocalCorridorKey;
+  const usingLiveTwin = corridorKey === 'live_mobile_twin' && Boolean(liveMobileTwin);
+  const activeCorridor = usingLiveTwin ? liveMobileTwin : (CORRIDORS[corridorKey] || CORRIDORS.em_bypass);
 
   function switchMode(newMode) {
     setMode(newMode);
@@ -40,17 +51,15 @@ export default function DigitalTwin() {
     }
   }
 
-  const activeCorridor = CORRIDORS[corridorKey] || CORRIDORS.em_bypass;
-
   return (
     <section id="digitaltwin" className="page generic active">
       <div className="page-head">
         <div>
           <span className="overline">CYBER-PHYSICAL SYSTEMS · 3D WEB MERCATOR HOLO-TWIN</span>
           <h1>Vehicle-to-Infrastructure (V2I) Digital Twin</h1>
-          <p>3D holographic road network projected over ToS-compliant Web Mercator tiles (Esri) & RoadGuard telemetry.</p>
+          <p>3D holographic road network projected over ToS-compliant Web Mercator tiles (Esri) &amp; live phone/OBU telemetry.</p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button
             className={`btn ${mode === 'baseline' ? 'primary' : 'glass'}`}
             onClick={() => switchMode('baseline')}
@@ -67,7 +76,50 @@ export default function DigitalTwin() {
         </div>
       </div>
 
-      {/* 3D Google Maps Holographic Corridor Panel */}
+      {/* Temporary Live Phone Twin Status Banner */}
+      {liveMobileTwin && (
+        <div
+          style={{
+            marginBottom: 14,
+            padding: '10px 14px',
+            borderRadius: 10,
+            background: usingLiveTwin ? 'rgba(0, 240, 255, 0.1)' : 'rgba(15, 32, 56, 0.85)',
+            border: `1px solid ${usingLiveTwin ? '#00f0ff' : '#1e4976'}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', color: '#eaf4ff' }}>
+            <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: 'rgba(255, 159, 28, 0.2)', color: '#fbbf24', border: '1px solid #ff9f1c' }}>
+              TEMPORARY TWIN
+            </span>
+            <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800, background: liveMobileTwin.demoCoordinates ? 'rgba(251, 191, 36, 0.15)' : 'rgba(0, 255, 157, 0.15)', color: liveMobileTwin.demoCoordinates ? '#fcd34d' : '#6ee7b7', border: `1px solid ${liveMobileTwin.demoCoordinates ? '#f59e0b' : '#10b981'}` }}>
+              {liveMobileTwin.demoCoordinates ? 'DEMO COORDS' : 'REAL GPS'}
+            </span>
+            <span>
+              <strong>{liveMobileTwin.sourceDeviceId}</strong> · {liveMobileTwin.peakG.toFixed(2)}g ({liveMobileTwin.priority.toUpperCase()})
+              {liveMobileTwin.reportId ? ` · ${liveMobileTwin.reportId}` : ''} · Active until next phone input
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {!usingLiveTwin ? (
+              <button className="btn tiny primary" onClick={() => setCorridorKey('live_mobile_twin')}>
+                Focus Live Phone Twin
+              </button>
+            ) : (
+              <button className="btn tiny glass" onClick={() => setCorridorKey('em_bypass')}>
+                Reset to Kolkata Corridors
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3D Holographic Corridor Panel */}
       <div className="panel" style={{ padding: 18, marginBottom: 20 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
           <div>
@@ -81,22 +133,50 @@ export default function DigitalTwin() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <select
-              value={corridorKey}
+              value={usingLiveTwin ? 'live_mobile_twin' : (CORRIDORS[corridorKey] ? corridorKey : 'em_bypass')}
               onChange={(e) => setCorridorKey(e.target.value)}
               aria-label="Select Corridor"
               style={{
                 background: '#081a2e',
                 color: '#bfe4ff',
-                border: '1px solid #1e4976',
+                border: `1px solid ${usingLiveTwin ? '#00f0ff' : '#1e4976'}`,
                 borderRadius: 8,
                 padding: '6px 10px',
                 fontSize: 12,
               }}
             >
+              {liveMobileTwin && (
+                <option value="live_mobile_twin">
+                  ⚡ Live Phone Twin (Temporary) — {liveMobileTwin.locality}
+                </option>
+              )}
               {Object.values(CORRIDORS).map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
+
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                color: '#9fc0e0',
+                padding: '4px 8px',
+                borderRadius: 8,
+                border: '1px solid #1e4976',
+                background: '#081a2e',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(state.autoFollowMobile)}
+                onChange={(e) => setAutoFollowMobile && setAutoFollowMobile(e.target.checked)}
+                style={{ accentColor: '#00f0ff' }}
+              />
+              Auto-follow phone
+            </label>
 
             <button
               className={`btn tiny ${mapStyle === 'hologram' ? 'primary' : 'glass'}`}
@@ -127,7 +207,8 @@ export default function DigitalTwin() {
         </div>
 
         <HologramRoadTwin
-          corridorKey={corridorKey}
+          corridorKey={usingLiveTwin ? 'live_mobile_twin' : (CORRIDORS[corridorKey] ? corridorKey : 'em_bypass')}
+          customCorridor={usingLiveTwin ? liveMobileTwin : null}
           mode={mode}
           hasHazard={hasHazard}
           mapStyle={mapStyle}
@@ -221,7 +302,7 @@ export default function DigitalTwin() {
 
       {/* Terminal TraCI Controller Commands */}
       <div className="panel" style={{ marginTop: 20, padding: 18 }}>
-        <h3 style={{ margin: '0 0 8px 0', fontSize: 14 }}>CLI & Native Eclipse SUMO Execution</h3>
+        <h3 style={{ margin: '0 0 8px 0', fontSize: 14 }}>CLI &amp; Native Eclipse SUMO Execution</h3>
         <p style={{ color: '#7fa3c9', fontSize: 13, marginBottom: 14 }}>
           The digital twin can also be run directly from terminal or launched in native <code>sumo-gui</code>:
         </p>

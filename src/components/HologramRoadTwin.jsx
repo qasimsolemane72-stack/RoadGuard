@@ -399,6 +399,7 @@ async function fetchRealMapFeatures(bounds, signal) {
 
 export default function HologramRoadTwin({
   corridorKey = 'em_bypass',
+  customCorridor = null,
   mode = 'v2i_aware',
   hasHazard = true,
   mapStyle = 'hologram',
@@ -434,7 +435,16 @@ export default function HologramRoadTwin({
     reportsRef.current = reports;
   }, [mode, hasHazard, autoRotate, reports]);
 
-  const corridor = CORRIDORS[corridorKey] || CORRIDORS.em_bypass;
+  const corridor = customCorridor || CORRIDORS[corridorKey] || CORRIDORS.em_bypass;
+  const corridorZoom = corridor.zoom;
+  const corridorRef = useRef(corridor);
+  useEffect(() => {
+    corridorRef.current = corridor;
+  }, [corridor]);
+  const corridorId = corridor.id;
+  const centerLat = corridor.center.lat;
+  const centerLng = corridor.center.lng;
+  const capturedAt = corridor.capturedAt || 0;
 
   useEffect(() => {
     const cam = cameraRef.current;
@@ -452,11 +462,12 @@ export default function HologramRoadTwin({
       ctrl.target.set(0, 0.2, 0);
     }
     ctrl.update();
-  }, [cameraPreset, corridorKey]);
+  }, [cameraPreset, corridorId, capturedAt]);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    const activeCorridor = corridorRef.current;
+    if (!container || !activeCorridor) return;
 
     const PLANE_SIZE = 60;
     const width = container.clientWidth || 940;
@@ -534,7 +545,7 @@ export default function HologramRoadTwin({
     };
 
     function latLngToScene(lat, lng, bounds) {
-      const px = latLngToWorldPixel(lat, lng, corridor.zoom);
+      const px = latLngToWorldPixel(lat, lng, activeCorridor.zoom);
       const u = (px.x - bounds.minX) / bounds.widthPx;
       const v = (px.y - bounds.minY) / bounds.heightPx;
       return new THREE.Vector3((u - 0.5) * PLANE_SIZE, 0, (v - 0.5) * PLANE_SIZE);
@@ -649,7 +660,7 @@ export default function HologramRoadTwin({
 
     async function initHologram() {
       setHudTelemetry((prev) => ({ ...prev, mapStatus: 'LOADING WEB MERCATOR TILES...' }));
-      const { texture, bounds, providerLabel, attribution } = await buildBaseMapTexture(corridor.center, corridor.zoom, mapStyle);
+      const { texture, bounds, providerLabel, attribution } = await buildBaseMapTexture(activeCorridor.center, activeCorridor.zoom, mapStyle);
       if (disposed) return;
 
       mapMat.map = texture;
@@ -659,17 +670,17 @@ export default function HologramRoadTwin({
       setHudTelemetry((prev) => ({ ...prev, attribution }));
 
       // 1. Primary Real Road Holographic Projection (flush with Google Maps road!)
-      const mainRes = addRealRoadProjection(corridor.mainRoad, bounds, {
+      const mainRes = addRealRoadProjection(activeCorridor.mainRoad, bounds, {
         width: 0.95,
         yOffset: 0.05,
         wallHeight: 0.34,
-        color: '#00f0ff',
+        color: activeCorridor.isTemporary ? '#ff9f1c' : '#00f0ff',
         opacity: 0.42,
       });
       sim.mainPath = mainRes.polyline;
 
       // 2. Real Detour Alternate Street Holographic Projection
-      const detourRes = addRealRoadProjection(corridor.detourRoad, bounds, {
+      const detourRes = addRealRoadProjection(activeCorridor.detourRoad, bounds, {
         width: 0.72,
         yOffset: 0.06,
         wallHeight: 0.26,
@@ -680,7 +691,7 @@ export default function HologramRoadTwin({
       sim.detourMat = detourRes.mat;
 
       // 3. Real Defective Road Segment Overlay directly ON the real road
-      const [dStart, dEnd] = corridor.defectRange || [0.42, 0.68];
+      const [dStart, dEnd] = activeCorridor.defectRange || [0.42, 0.68];
       const defectPts = sim.mainPath.slice(dStart, dEnd, 24);
       const defectRibbon = buildRoadRibbonGeometry(defectPts, 1.05, 0.08);
       if (defectRibbon) {
@@ -730,7 +741,7 @@ export default function HologramRoadTwin({
       }
 
       // 4. V2I Roadside Unit (RSU) Antenna positioned along the real road edge
-      const rsuPos = latLngToScene(corridor.rsu.lat, corridor.rsu.lng, bounds);
+      const rsuPos = latLngToScene(activeCorridor.rsu.lat, activeCorridor.rsu.lng, bounds);
       const tower = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.2, 2.4, 8),
         new THREE.MeshBasicMaterial({ color: '#00f0ff', wireframe: true })
@@ -871,7 +882,7 @@ export default function HologramRoadTwin({
           spawnVehicle(willReroute);
         }
 
-        const [dStart, dEnd] = corridor.defectRange || [0.42, 0.68];
+        const [dStart, dEnd] = activeCorridor.defectRange || [0.42, 0.68];
         for (let i = sim.vehicles.length - 1; i >= 0; i--) {
           const v = sim.vehicles[i];
           const path = v.rerouted ? sim.detourPath : sim.mainPath;
@@ -940,10 +951,21 @@ export default function HologramRoadTwin({
       if (animId) cancelAnimationFrame(animId);
       obuGroupRef.current = null;
       boundsRef.current = null;
+      // Dispose GPU geometries, materials, and canvas map texture cleanly across temporary twin rebuilds
+      scene.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            if (m.map) m.map.dispose();
+            m.dispose();
+          });
+        }
+      });
       controls.dispose();
       renderer.dispose();
     };
-  }, [corridorKey, mapStyle, corridor]);
+  }, [corridorId, centerLat, centerLng, capturedAt, mapStyle]);
 
   // Render live ESP32/SAE-J2735 OBU telemetry beacons onto the active 3D map without tearing down WebGL
   useEffect(() => {
@@ -960,7 +982,7 @@ export default function HologramRoadTwin({
       if (typeof pkt?.lat !== 'number' || typeof pkt?.lng !== 'number') return;
       if (pkt.lat < bounds.south || pkt.lat > bounds.north || pkt.lng < bounds.west || pkt.lng > bounds.east) return;
 
-      const px = latLngToWorldPixel(pkt.lat, pkt.lng, corridor.zoom);
+      const px = latLngToWorldPixel(pkt.lat, pkt.lng, corridorZoom);
       const u = (px.x - bounds.minX) / bounds.widthPx;
       const v = (px.y - bounds.minY) / bounds.heightPx;
       const x = (u - 0.5) * PLANE_SIZE;
@@ -992,7 +1014,7 @@ export default function HologramRoadTwin({
       nodeOrb.position.set(x, isPothole ? 2.2 : 1.2, z);
       group.add(nodeOrb);
     });
-  }, [obuEvents, corridor]);
+  }, [obuEvents, corridorZoom]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: 480, borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(0, 240, 255, 0.35)', background: '#020812' }}>
@@ -1002,11 +1024,11 @@ export default function HologramRoadTwin({
       <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, padding: 14, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontFamily: 'monospace' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div style={{ background: 'rgba(2, 16, 30, 0.76)', border: '1px solid rgba(0, 240, 255, 0.35)', borderRadius: 6, padding: '6px 10px', backdropFilter: 'blur(6px)' }}>
-            <div style={{ fontSize: 10, color: '#00f0ff', letterSpacing: 1.5, fontWeight: 700 }}>
-              STARK-V2I // REAL-ROAD HOLO-TWIN
+            <div style={{ fontSize: 10, color: corridor.isTemporary ? '#ff9f1c' : '#00f0ff', letterSpacing: 1.5, fontWeight: 700 }}>
+              {corridor.isTemporary ? 'STARK-V2I // LIVE PHONE TEMP TWIN' : 'STARK-V2I // REAL-ROAD HOLO-TWIN'}
             </div>
             <div style={{ fontSize: 11, color: '#bae6fd', marginTop: 2 }}>
-              {corridor.code} · {corridor.center.lat.toFixed(4)}°N, {corridor.center.lng.toFixed(4)}°E
+              {corridor.code} · {Math.abs(corridor.center.lat).toFixed(4)}°{corridor.center.lat >= 0 ? 'N' : 'S'}, {Math.abs(corridor.center.lng).toFixed(4)}°{corridor.center.lng >= 0 ? 'E' : 'W'}
             </div>
           </div>
 

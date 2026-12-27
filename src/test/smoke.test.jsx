@@ -7,6 +7,8 @@ import Reports from '../pages/Reports';
 import ReportModal from '../components/ReportModal';
 import DigitalTwin from '../pages/DigitalTwin';
 import IoTHub from '../pages/IoTHub';
+import LiveEventBanner from '../components/LiveEventBanner';
+import { buildDynamicMobileCorridor } from '../utils/mobileTwin';
 import { api } from '../api/client';
 
 vi.mock('../components/HologramRoadTwin', () => ({
@@ -303,6 +305,101 @@ describe('Frontend Smoke Tests (Vitest + RTL)', () => {
         devicesSpy.mockRestore();
         bumpSpy.mockRestore();
       }
+    });
+  });
+
+  describe('Temporary Live Phone 3D Twin & Cross-App Banner', () => {
+    it('builds a dynamic temporary corridor from valid phone GPS and rejects invalid coords', () => {
+      expect(buildDynamicMobileCorridor({ location: { lat: 999, lng: 88.3 } })).toBeNull();
+
+      const realGps = buildDynamicMobileCorridor({
+        deviceId: 'MOB-WEB-REAL',
+        peakG: 3.1,
+        demoCoordinates: false,
+        location: { lat: 22.5535, lng: 88.3534 },
+        report: { id: 'RG-777', locality: 'Park Street', severity: 'critical', score: 94 },
+        timestamp: 1700000123000,
+      });
+      expect(realGps.id).toBe('live_mobile_twin');
+      expect(realGps.isTemporary).toBe(true);
+      expect(realGps.demoCoordinates).toBe(false);
+      expect(realGps.code).toBe('LIVE PHONE · REAL GPS');
+      expect(realGps.mainRoad).toHaveLength(5);
+      expect(realGps.detourRoad).toHaveLength(4);
+      expect(realGps.hazard.lat).toBe(22.5535);
+    });
+
+    it('renders LiveEventBanner with priority pill and quick-jump actions to Map and 3D Twin', () => {
+      const openMapMock = vi.fn();
+      const openTwinMock = vi.fn();
+      const dismissMock = vi.fn();
+      renderWithStore(<LiveEventBanner />, {
+        openLiveMapReport: openMapMock,
+        openLiveTwin: openTwinMock,
+        dismissLiveBanner: dismissMock,
+        state: {
+          reports: [],
+          fleet: [],
+          activity: [],
+          liveEventBanner: {
+            id: 'RG-888-1',
+            deviceId: 'MOB-WEB-9A',
+            peakG: 2.9,
+            priority: 'critical',
+            score: 92,
+            reportId: 'RG-888',
+            locality: 'Ballygunge',
+            demoCoordinates: true,
+          },
+        },
+      });
+      expect(screen.getByText('CRITICAL')).toBeInTheDocument();
+      expect(screen.getByText('DEMO COORDS')).toBeInTheDocument();
+      expect(screen.getByText(/MOB-WEB-9A/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /View on Live Map/i }));
+      expect(openMapMock).toHaveBeenCalledWith('RG-888');
+      fireEvent.click(screen.getByRole('button', { name: /Open Live 3D Twin/i }));
+      expect(openTwinMock).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: /Dismiss live phone alert/i }));
+      expect(dismissMock).toHaveBeenCalled();
+    });
+
+    it('displays temporary Live Phone Twin banner and resets cleanly in DigitalTwin.jsx', () => {
+      const setCorridorMock = vi.fn();
+      const setAutoFollowMock = vi.fn();
+      const liveTwin = buildDynamicMobileCorridor({
+        deviceId: 'MOB-WEB-42',
+        peakG: 2.85,
+        demoCoordinates: true,
+        location: { lat: 22.5265, lng: 88.3654 },
+        report: { id: 'RG-901', locality: 'Ballygunge', severity: 'critical', score: 90 },
+        timestamp: 1700000200000,
+      });
+
+      renderWithStore(<DigitalTwin />, {
+        setSelectedCorridorKey: setCorridorMock,
+        setAutoFollowMobile: setAutoFollowMock,
+        state: {
+          reports: [],
+          fleet: [],
+          activity: [],
+          obuEvents: [],
+          liveMobileTwin: liveTwin,
+          selectedCorridorKey: 'live_mobile_twin',
+          autoFollowMobile: false,
+        },
+      });
+
+      expect(screen.getByText(/TEMPORARY TWIN/i)).toBeInTheDocument();
+      expect(screen.getByText('DEMO COORDS')).toBeInTheDocument();
+      expect(screen.getByText(/MOB-WEB-42/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Reset to Kolkata Corridors/i }));
+      expect(setCorridorMock).toHaveBeenCalledWith('em_bypass');
+
+      fireEvent.click(screen.getByLabelText(/Auto-follow phone/i));
+      expect(setAutoFollowMock).toHaveBeenCalledWith(true);
     });
   });
 });

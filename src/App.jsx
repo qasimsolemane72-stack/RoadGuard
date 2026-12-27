@@ -5,6 +5,7 @@ import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import ReportModal from './components/ReportModal';
 import Toast from './components/Toast';
+import LiveEventBanner from './components/LiveEventBanner';
 import Dashboard from './pages/Dashboard';
 import LiveMap from './pages/LiveMap';
 import Reports from './pages/Reports';
@@ -139,6 +140,7 @@ function AppShell({ user, onLogout }) {
         </section>
       </main>
       <ReportModal />
+      <LiveEventBanner />
       <Toast />
     </div>
   );

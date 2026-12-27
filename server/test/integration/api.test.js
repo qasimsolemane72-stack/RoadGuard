@@ -471,7 +471,11 @@ describe('API Gateway Integration Tests', () => {
           telemetry: { accelZPeak: 2.95, imuImpactConfirmed: true },
         });
       assert.ok([200, 201].includes(mobileBump.status));
-      assert.ok(mockIo.emitted.some((e) => e.event === 'iot:bump' && e.data.source === 'mobile' && e.data.peakG === 2.95));
+      const bumpEvt = mockIo.emitted.find((e) => e.event === 'iot:bump' && e.data.source === 'mobile');
+      assert.ok(bumpEvt, 'Mobile detection should emit iot:bump');
+      assert.equal(bumpEvt.data.peakG, 2.95);
+      assert.equal(bumpEvt.data.priority, 'critical');
+      assert.equal(bumpEvt.data.demoCoordinates, false);
       assert.ok(mockIo.emitted.some((e) => e.event === 'iot:telemetry' && e.data.source === 'mobile'));
     });
   });

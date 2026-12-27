@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
 import { api } from '../api/client';
 import { socket } from '../api/socket';
+import { buildDynamicMobileCorridor } from '../utils/mobileTwin';
 
 export const StoreContext = createContext(null);
 
@@ -13,6 +14,11 @@ function initialState() {
     workflow: [],
     settings: { refresh: 'Real-time', mapLayer: 'Road Intelligence', criticalAlerts: true },
     obuEvents: [],
+    liveMobileTwin: null,
+    liveEventBanner: null,
+    selectedCorridorKey: 'em_bypass',
+    focusedReportId: null,
+    autoFollowMobile: false,
 
     loading: true,
     loadError: null,
@@ -84,6 +90,56 @@ function reducer(state, action) {
 
     case 'OBU_TELEMETRY':
       return { ...state, obuEvents: [action.packet, ...(state.obuEvents || [])].slice(0, 20) };
+
+    case 'MOBILE_BUMP_RECEIVED': {
+      const corridor = action.corridor;
+      const shouldFollow = Boolean(state.autoFollowMobile);
+      return {
+        ...state,
+        liveMobileTwin: corridor,
+        liveEventBanner: {
+          id: `${corridor.reportId || corridor.sourceDeviceId}-${corridor.capturedAt}`,
+          deviceId: corridor.sourceDeviceId,
+          peakG: corridor.peakG,
+          priority: corridor.priority,
+          score: corridor.score,
+          reportId: corridor.reportId,
+          locality: corridor.locality,
+          demoCoordinates: corridor.demoCoordinates,
+          lat: corridor.center.lat,
+          lng: corridor.center.lng,
+          capturedAt: corridor.capturedAt,
+        },
+        ...(shouldFollow
+          ? { selectedCorridorKey: 'live_mobile_twin', activePage: 'digitaltwin' }
+          : {}),
+      };
+    }
+
+    case 'DISMISS_LIVE_BANNER':
+      return { ...state, liveEventBanner: null };
+
+    case 'SET_SELECTED_CORRIDOR':
+      return { ...state, selectedCorridorKey: action.key };
+
+    case 'OPEN_LIVE_TWIN':
+      return state.liveMobileTwin
+        ? { ...state, selectedCorridorKey: 'live_mobile_twin', activePage: 'digitaltwin', liveEventBanner: null }
+        : state;
+
+    case 'OPEN_LIVE_MAP_REPORT':
+      return {
+        ...state,
+        focusedReportId: action.reportId || state.liveEventBanner?.reportId || state.liveMobileTwin?.reportId || null,
+        activePage: 'map',
+        liveEventBanner: null,
+      };
+
+    case 'CLEAR_FOCUSED_REPORT':
+      return { ...state, focusedReportId: null };
+
+    case 'SET_AUTO_FOLLOW_MOBILE':
+      return { ...state, autoFollowMobile: Boolean(action.value) };
 
     // ---- local-only UI state (no backend concept) ----
     case 'NAVIGATE':
@@ -177,6 +233,13 @@ export function StoreProvider({ children }) {
     function onWorkflowUpdated(workflow) { dispatch({ type: 'WORKFLOW_REPLACED', workflow }); }
     function onSettingsUpdated(settings) { dispatch({ type: 'SETTINGS_REPLACED', settings }); }
     function onObuTelemetry(packet) { dispatch({ type: 'OBU_TELEMETRY', packet }); }
+    function onIoTBump(event) {
+      if (event?.source !== 'mobile') return;
+      const corridor = buildDynamicMobileCorridor(event);
+      if (corridor) {
+        dispatch({ type: 'MOBILE_BUMP_RECEIVED', corridor });
+      }
+    }
 
     // If socket already connected before StoreProvider mounted, synchronize state immediately
     if (socket.connected) {
@@ -198,6 +261,7 @@ export function StoreProvider({ children }) {
     socket.on('workflow:updated', onWorkflowUpdated);
     socket.on('settings:updated', onSettingsUpdated);
     socket.on('obu:telemetry', onObuTelemetry);
+    socket.on('iot:bump', onIoTBump);
 
     return () => {
       socket.off('connect', onConnect);
@@ -213,6 +277,7 @@ export function StoreProvider({ children }) {
       socket.off('workflow:updated', onWorkflowUpdated);
       socket.off('settings:updated', onSettingsUpdated);
       socket.off('obu:telemetry', onObuTelemetry);
+      socket.off('iot:bump', onIoTBump);
     };
   }, []);
 
@@ -240,6 +305,12 @@ export function StoreProvider({ children }) {
   const setReportSearch = useCallback((term) => dispatch({ type: 'SET_REPORT_SEARCH', term }), []);
   const setReportFilter = useCallback((filter) => dispatch({ type: 'SET_REPORT_FILTER', filter }), []);
   const globalSearchSubmit = useCallback((term) => dispatch({ type: 'GLOBAL_SEARCH_SUBMIT', term }), []);
+  const dismissLiveBanner = useCallback(() => dispatch({ type: 'DISMISS_LIVE_BANNER' }), []);
+  const setSelectedCorridorKey = useCallback((key) => dispatch({ type: 'SET_SELECTED_CORRIDOR', key }), []);
+  const openLiveTwin = useCallback(() => dispatch({ type: 'OPEN_LIVE_TWIN' }), []);
+  const openLiveMapReport = useCallback((reportId) => dispatch({ type: 'OPEN_LIVE_MAP_REPORT', reportId }), []);
+  const clearFocusedReport = useCallback(() => dispatch({ type: 'CLEAR_FOCUSED_REPORT' }), []);
+  const setAutoFollowMobile = useCallback((value) => dispatch({ type: 'SET_AUTO_FOLLOW_MOBILE', value }), []);
 
   // ---- actions: real backend calls ----
   const submitReport = useCallback(async (payload) => {
@@ -362,11 +433,18 @@ export function StoreProvider({ children }) {
     setReportSearch,
     setReportFilter,
     globalSearchSubmit,
+    dismissLiveBanner,
+    setSelectedCorridorKey,
+    openLiveTwin,
+    openLiveMapReport,
+    clearFocusedReport,
+    setAutoFollowMobile,
   }), [
     navigate, openModal, closeModal, showToast, clearToast, setMapPopover,
     submitReport, advanceReportStatus, claimReportTicket, markAllRead, advanceWorkflow,
     cycleFleetStatus, updateSettings, saveSettings, setReportSearch,
-    setReportFilter, globalSearchSubmit,
+    setReportFilter, globalSearchSubmit, dismissLiveBanner, setSelectedCorridorKey,
+    openLiveTwin, openLiveMapReport, clearFocusedReport, setAutoFollowMobile,
   ]);
 
   const value = useMemo(() => ({ state, stats, unreadCount, ...actions }), [state, stats, unreadCount, actions]);

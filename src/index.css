@@ -3,3 +3,49 @@
 @media(max-width:900px){.sidebar{width:72px;padding:15px 8px}.brand{justify-content:center;padding:0 0 22px}.brand>div:last-child,.nav-item:not(.active)::after,.nav-item{font-size:0}.nav-item span{font-size:20px}.nav-item{justify-content:center;padding:13px}.nav-badge{font-size:8px;position:absolute;right:4px;top:4px}.sidebar-foot{display:none}.main{margin-left:72px}.hero-city{width:50%}.system-card{right:105px}.main-grid{grid-template-columns:1fr}.bottom-grid{grid-template-columns:1fr 1fr}.quick-report{grid-column:auto}.fleet-cards{grid-template-columns:1fr}.tech-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:620px){.topbar{padding:0 12px}.search{width:58vw}.search kbd{display:none}.user{display:none}.content{padding:15px 10px}.hero{min-height:300px}.hero-city{width:100%;opacity:.42}.hero-copy{padding:25px 20px}.hero h1{font-size:29px}.hero-actions{flex-direction:column;width:max-content}.system-card,.weather{display:none}.kpis{grid-template-columns:1fr 1fr;gap:8px}.kpi{padding:11px;min-height:94px}.kpi-icon{width:35px;height:35px;font-size:17px}.kpi strong{font-size:21px}.kpi small{font-size:8px}.kpi> b{display:none}.map-tools input{display:none}.map-tools select{max-width:100px}.map-canvas{height:360px}.map-legend{transform:scale(.85);transform-origin:top left}.bottom-grid{grid-template-columns:1fr}.quick-report{grid-column:auto}.page-head{align-items:flex-start;gap:10px;flex-direction:column}.page-head h1{font-size:25px}.filters{flex-wrap:wrap}.filters input{min-width:100%}.large{height:470px}.workflow-step{grid-template-columns:40px 1fr}.workflow-step>span{grid-column:2}.tech-grid{grid-template-columns:1fr}.top-right{gap:4px}}
 @media(max-width:390px){.kpis{grid-template-columns:1fr}.kpi{min-height:82px}.hero h1{font-size:25px}.hero p{font-size:11px}.map-canvas{height:330px}.map-popover{left:25%;width:195px}.priority th:nth-child(4),.priority td:nth-child(4){display:none}}
+
+/* Live smartphone event pulsing flag on Leaflet Live Map */
+.rg-live-pin-wrap { background: transparent; border: 0; }
+.rg-live-flag {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 48px;
+  height: 42px;
+}
+.rg-live-flag-pulse {
+  position: absolute;
+  bottom: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--flag-color, #ef4444);
+  opacity: 0.45;
+  animation: rgPulseRing 1.5s ease-out infinite;
+}
+.rg-live-flag-badge {
+  position: relative;
+  z-index: 2;
+  background: var(--flag-color, #ef4444);
+  color: #fff;
+  border: 2px solid #00f0ff;
+  border-radius: 999px;
+  padding: 2px 6px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  box-shadow: 0 2px 10px rgba(0, 240, 255, 0.55);
+}
+.rg-live-flag-stem {
+  position: relative;
+  z-index: 2;
+  width: 3px;
+  height: 18px;
+  background: #00f0ff;
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.75);
+}
+@keyframes rgPulseRing {
+  0% { transform: scale(0.5); opacity: 0.85; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
