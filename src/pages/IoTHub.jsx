@@ -60,6 +60,8 @@ export default function IoTHub() {
   const [busyTrigger, setBusyTrigger] = useState(false);
   const [shockwavesCount, setShockwavesCount] = useState(0);
   const [lastPeak, setLastPeak] = useState(null);
+  const [sessionPeakG, setSessionPeakG] = useState(null);
+  const [socketOnline, setSocketOnline] = useState(socket.connected);
   const [liveFeed, setLiveFeed] = useState(null);
   const [rsuStats, setRsuStats] = useState({ latency: 3.2, packets: 18450 });
   const [mobileUrl, setMobileUrl] = useState(defaultMobileUrl);
@@ -76,15 +78,16 @@ export default function IoTHub() {
     }
   }, []);
 
-  // Canvas Oscilloscope Refs
+  // Canvas Oscilloscope Refs (300 samples at 30 Hz = fixed 10-second rolling window on 60/120/144 Hz screens)
   const canvasRef = useRef(null);
   const knownDeviceIdsRef = useRef(new Set());
   const lastRefreshRef = useRef(0);
   const liveSampleRef = useRef(null);
+  const sessionPeakRef = useRef(null);
   const waveData = useRef({
-    az: new Array(120).fill(1.0),
-    ax: new Array(120).fill(0.0),
-    ay: new Array(120).fill(0.0),
+    az: new Array(300).fill(1.0),
+    ax: new Array(300).fill(0.0),
+    ay: new Array(300).fill(0.0),
   });
 
   const loadDevices = useCallback(async () => {
@@ -135,7 +138,14 @@ export default function IoTHub() {
         setMobileInfo(info);
         if (info.publicMobileUrl) {
           setMobileUrl((curr) => {
-            if (!isUrlUnreachableFromPhone(curr)) return curr;
+            const isStaleQuickTunnel = (() => {
+              try {
+                return new URL(curr).hostname.endsWith('.trycloudflare.com') && curr !== info.publicMobileUrl;
+              } catch {
+                return false;
+              }
+            })();
+            if (!isUrlUnreachableFromPhone(curr) && !isStaleQuickTunnel) return curr;
             if (typeof localStorage !== 'undefined') {
               localStorage.setItem(MOBILE_URL_STORAGE_KEY, info.publicMobileUrl);
             }
@@ -189,14 +199,22 @@ export default function IoTHub() {
       const clamped = Math.min(4.1, Math.max(0.2, Number(peakG) || 1.0));
       const az = waveData.current.az;
       const len = az.length;
-      const profile = [0.22, 0.45, 0.72, 1.0, 0.82, 0.54, 0.3];
+      // Wide, crisp spike (~0.5s at 30 Hz) so peaks are unmistakable even at a glance
+      const profile = [0.18, 0.35, 0.58, 0.82, 1.0, 0.94, 0.78, 0.6, 0.44, 0.3, 0.2, 0.12];
       for (let i = 0; i < profile.length; i++) {
         const idx = len - profile.length + i;
         if (idx >= 0) {
           az[idx] = Math.max(az[idx], 1.0 + (clamped - 1.0) * profile[i]);
         }
       }
+      if (!sessionPeakRef.current || clamped > sessionPeakRef.current) {
+        sessionPeakRef.current = Number(clamped.toFixed(2));
+        setSessionPeakG(sessionPeakRef.current);
+      }
     }
+
+    function onConnect() { setSocketOnline(true); }
+    function onDisconnect() { setSocketOnline(false); }
 
     function onIoTTelemetry(data) {
       if (!data?.accel) return;
@@ -215,7 +233,7 @@ export default function IoTHub() {
         source: data.source || 'iot',
       };
 
-      if (peakG >= 2.0) {
+      if (peakG >= 1.55) {
         injectSpike(peakG);
       }
 
@@ -247,31 +265,35 @@ export default function IoTHub() {
       maybeRefreshFleet(data?.deviceId);
     }
 
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
     socket.on('iot:telemetry', onIoTTelemetry);
     socket.on('iot:bump', onIoTBump);
 
     return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       socket.off('iot:telemetry', onIoTTelemetry);
       socket.off('iot:bump', onIoTBump);
     };
   }, [loadDevices]);
 
-  // 60 FPS Canvas Oscilloscope Waveform Animation Loop
+  // Fixed 30 Hz time-base Oscilloscope Waveform Loop (10-second window on any refresh rate)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let animId;
+    let lastSampleAt = performance.now();
+    const SAMPLE_INTERVAL_MS = 33.3;
 
-    const render = () => {
-      const w = canvas.width;
-      const h = canvas.height;
+    const advanceSample = () => {
       const now = Date.now();
       const live = liveSampleRef.current;
-      const useLive = live && now - live.ts < 1200;
+      const useLive = live && now - live.ts < 1400;
 
-      const noise = () => (Math.random() - 0.5) * 0.06;
+      const noise = () => (Math.random() - 0.5) * 0.05;
       const prevAz = waveData.current.az[waveData.current.az.length - 1] || 1.0;
       const prevAx = waveData.current.ax[waveData.current.ax.length - 1] || 0.0;
       const prevAy = waveData.current.ay[waveData.current.ay.length - 1] || 0.0;
@@ -281,14 +303,14 @@ export default function IoTHub() {
       const targetAy = useLive ? live.ay : 0.0;
 
       const nextAz = useLive
-        ? prevAz + (targetAz - prevAz) * 0.35 + noise() * 0.4
-        : 1.0 + (prevAz - 1.0) * 0.88 + noise();
+        ? prevAz + (targetAz - prevAz) * 0.55 + noise() * 0.35
+        : 1.0 + (prevAz - 1.0) * 0.86 + noise();
       const nextAx = useLive
-        ? prevAx + (targetAx - prevAx) * 0.35 + noise() * 0.25
-        : noise() * 0.5;
+        ? prevAx + (targetAx - prevAx) * 0.55 + noise() * 0.25
+        : noise() * 0.4;
       const nextAy = useLive
-        ? prevAy + (targetAy - prevAy) * 0.35 + noise() * 0.25
-        : noise() * 0.45;
+        ? prevAy + (targetAy - prevAy) * 0.55 + noise() * 0.25
+        : noise() * 0.35;
 
       waveData.current.az.shift();
       waveData.current.az.push(nextAz);
@@ -296,6 +318,16 @@ export default function IoTHub() {
       waveData.current.ax.push(nextAx);
       waveData.current.ay.shift();
       waveData.current.ay.push(nextAy);
+    };
+
+    const render = (ts) => {
+      const w = canvas.width;
+      const h = canvas.height;
+      if (ts - lastSampleAt >= SAMPLE_INTERVAL_MS) {
+        const steps = Math.min(4, Math.floor((ts - lastSampleAt) / SAMPLE_INTERVAL_MS));
+        for (let s = 0; s < steps; s++) advanceSample();
+        lastSampleAt = ts;
+      }
 
       // Clear Canvas
       ctx.fillStyle = '#061325';
@@ -344,7 +376,20 @@ export default function IoTHub() {
       ctx.lineTo(w, baselineY);
       ctx.stroke();
       ctx.fillStyle = '#7c9bbd';
-      ctx.fillText('1.0g Earth Gravity Baseline', 12, baselineY + 14);
+      ctx.fillText('1.0g Earth Gravity Baseline · 10s Rolling Window', 12, baselineY + 14);
+
+      if (sessionPeakRef.current && sessionPeakRef.current > 1.15) {
+        const peakY = mapGtoY(sessionPeakRef.current);
+        ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, peakY);
+        ctx.lineTo(w, peakY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#ffd700';
+        ctx.fillText(`PEAK HOLD: ${sessionPeakRef.current.toFixed(2)}g`, w - 140, Math.max(14, peakY - 5));
+      }
 
       const drawChannel = (dataArray, color, lineWidth = 2) => {
         ctx.strokeStyle = color;
@@ -587,7 +632,20 @@ export default function IoTHub() {
                 </span>
               </div>
 
-              <div style={{ display: 'flex', gap: 12, fontSize: 11 }}>
+              <div style={{ display: 'flex', gap: 10, fontSize: 11, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: socketOnline ? 'rgba(0,255,136,0.14)' : 'rgba(245,158,11,0.18)', color: socketOnline ? '#00ff88' : '#fcd34d', border: `1px solid ${socketOnline ? '#00ff8855' : '#f59e0b'}` }}>
+                  {socketOnline ? 'WS: LIVE' : 'WS: RECONNECTING'}
+                </span>
+                {sessionPeakG !== null && (
+                  <button
+                    type="button"
+                    onClick={() => { sessionPeakRef.current = null; setSessionPeakG(null); }}
+                    style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: 'rgba(255,215,0,0.14)', color: '#ffd700', border: '1px solid #ffd70066', cursor: 'pointer' }}
+                    title="Click to reset peak hold"
+                  >
+                    Peak {sessionPeakG.toFixed(2)}g ✕
+                  </button>
+                )}
                 <span style={{ color: '#00e5ff', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span style={{ width: 8, height: 8, background: '#00e5ff', borderRadius: '50%' }}></span>
                   Az
@@ -837,6 +895,11 @@ export default function IoTHub() {
                 {urlWarning && (
                   <div style={{ fontSize: 10.5, color: '#ffcf9d', marginBottom: 6, lineHeight: 1.35 }}>
                     {urlWarning}
+                  </div>
+                )}
+                {!urlWarning && mobileUrl.includes('.trycloudflare.com') && (
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 6, lineHeight: 1.35 }}>
+                    Temporary Cloudflare Quick Tunnel — expires after idle/sleep. Deploy backend to Railway for a permanent QR URL.
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

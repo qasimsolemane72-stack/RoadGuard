@@ -336,7 +336,7 @@ async function fetchRealMapFeatures(bounds, signal) {
   const n = bounds.north - padLat;
   const e = bounds.east - padLng;
 
-  const cacheKey = `rg_osm_${s.toFixed(4)}_${w.toFixed(4)}_${n.toFixed(4)}_${e.toFixed(4)}`;
+  const cacheKey = `rg_osm_v2_${s.toFixed(4)}_${w.toFixed(4)}_${n.toFixed(4)}_${e.toFixed(4)}`;
   try {
     const cached = sessionStorage.getItem(cacheKey);
     if (cached) return JSON.parse(cached);

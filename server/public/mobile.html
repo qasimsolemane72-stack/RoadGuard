@@ -155,7 +155,7 @@
   let streamInFlight = false;
   let autoDetect = false;
   const COOLDOWN_MS = 2500;
-  const STREAM_INTERVAL_MS = 350;
+  const STREAM_INTERVAL_MS = 250;
 
   // Mini oscilloscope buffer
   const wave = new Array(90).fill(1.0);
@@ -280,10 +280,13 @@
     const sample = { ...windowPeak };
     windowPeak = { ...lastSample };
     const c = activeCoords();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch(`${API_BASE}/iot/ingest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           deviceId,
           source: 'mobile',
@@ -300,13 +303,14 @@
       if (res.ok) {
         streamCount += 1;
         el('streamCount').textContent = streamCount;
-        el('streamMeta').textContent = `Streaming ${sample.mag.toFixed(2)}g`;
+        el('streamMeta').textContent = `Live ${sample.mag.toFixed(2)}g · OK`;
       } else {
         el('streamMeta').textContent = `Stream HTTP ${res.status}`;
       }
     } catch {
-      el('streamMeta').textContent = 'Stream error';
+      el('streamMeta').textContent = 'Retrying stream…';
     } finally {
+      clearTimeout(timeoutId);
       streamInFlight = false;
     }
   }
