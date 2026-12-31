@@ -76,7 +76,16 @@ async function main() {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "'unsafe-inline'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'https:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        // Map tiles and road geometry the web app fetches from the browser
+        connectSrc: [
+          "'self'",
+          'https://server.arcgisonline.com',
+          'https://tile.googleapis.com',
+          'https://overpass.kumi.systems',
+          'https://overpass.private.coffee',
+          'https://maps.mail.ru',
+        ],
       },
     },
   }));
@@ -89,6 +98,9 @@ async function main() {
   app.use(attachUser);
   app.use('/uploads', express.static(UPLOAD_DIR));
   app.use(express.static(path.join(__dirname, 'public')));
+  // Built web app (present in the Docker image; Vite serves it in local dev)
+  const webDir = path.join(__dirname, 'web');
+  app.use(express.static(webDir));
 
   const { raw: openApiYaml, spec: openApiSpec } = loadOpenApiSpec();
 
@@ -123,6 +135,10 @@ async function main() {
   app.use('/api/iot', iotRouter(io));
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+  app.get(/^(?!\/uploads\/).*/, (_req, res, next) => {
+    res.sendFile(path.join(webDir, 'index.html'), (err) => err && next());
+  });
 
   app.use((err, req, res, _next) => {
     (req.log || logger).error({ err }, 'unhandled request error');
