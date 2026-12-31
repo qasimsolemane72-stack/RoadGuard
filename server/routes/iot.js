@@ -202,7 +202,8 @@ export default function iotRouter(io) {
   // 0. Provide reachable phone capture URLs (PUBLIC_BACKEND_URL HTTPS or local LAN IPv4)
   router.get('/mobile-info', (_req, res) => {
     const port = Number(process.env.PORT || 4000);
-    const rawPublic = (process.env.PUBLIC_BACKEND_URL || '').trim().replace(/\/$/, '');
+    const railwayUrl = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '';
+    const rawPublic = (process.env.PUBLIC_BACKEND_URL || railwayUrl).trim().replace(/\/$/, '');
     const publicMobileUrl = rawPublic ? `${rawPublic}/mobile.html` : null;
     const lanIp = detectLanIp();
     const lanMobileUrl = lanIp ? `http://${lanIp}:${port}/mobile.html` : null;
